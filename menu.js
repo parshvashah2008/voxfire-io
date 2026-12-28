@@ -26,7 +26,7 @@ const MODES = [
   { id: 'ffa', name: 'Free For All', desc: 'Every player for themselves. First to score limit wins.' },
   { id: 'tdm', name: 'Team Deathmatch', desc: 'Blue vs Red squad combat. Coordinate and control the arena.' },
   { id: 'tva', name: '4v4 T vs AT', desc: 'Terrorists vs Anti-Terrorists 4v4 tactical squad battle.' },
-  { id: 'gungame', name: 'Gun Game', desc: '16-weapon progression ladder. Knife kills demote enemies.' },
+  { id: 'gungame', name: 'Gun Game', desc: '22-weapon progression ladder. Knife kills demote enemies.' },
 ];
 
 const MUTATORS = [
@@ -318,16 +318,20 @@ function ensurePreview() {
   const canvas = $('preview');
   const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.toneMapping = 4; // ACES Filmic
+  renderer.toneMappingExposure = 1.15;
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(40, canvas.clientWidth / Math.max(1, canvas.clientHeight), 0.05, 20);
   camera.position.set(0, 0.12, 1.35);
 
-  const hemi = new THREE.HemisphereLight(0xdcebff, 0x222a38, 1.8);
-  const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+  const hemi = new THREE.HemisphereLight(0xdcebff, 0x222a38, 2.0);
+  const sun = new THREE.DirectionalLight(0xfff4e0, 2.0);
   sun.position.set(1.5, 2.2, 2);
-  const rim = new THREE.DirectionalLight(0x4cd4ff, 0.8);
+  const rim = new THREE.DirectionalLight(0x4cd4ff, 1.1);
   rim.position.set(-2, 0.6, -1.5);
-  scene.add(hemi, sun, rim);
+  const fill = new THREE.DirectionalLight(0xff8c42, 0.55);
+  fill.position.set(-1.2, -0.5, 1.5);
+  scene.add(hemi, sun, rim, fill);
 
   previewState = { canvas, renderer, scene, camera, modelGroup: null, angle: 0.45 };
 
@@ -370,6 +374,19 @@ function renderWeaponPreview() {
   const w = weaponById(profile.loadout[activeSlot]);
   const camo = CAMOS.find((c) => c.id === profile.camo);
   const built = buildWeaponModel(w, camo, 1.55);
+  if (vf.graphics && vf.graphics.metalMaps) {
+    const { normalMap, roughnessMap } = vf.graphics.metalMaps;
+    built.group.traverse((obj) => {
+      if (obj.isMesh && obj.material && obj.material.isMeshStandardMaterial) {
+        obj.material.normalMap = normalMap;
+        obj.material.normalScale = new THREE.Vector2(0.45, 0.45);
+        obj.material.roughnessMap = roughnessMap;
+        obj.material.metalness = Math.max(obj.material.metalness || 0, 0.55);
+        obj.material.roughness = Math.min(obj.material.roughness || 0.7, 0.44);
+        obj.material.needsUpdate = true;
+      }
+    });
+  }
   built.group.rotation.y = st.angle;
   st.modelGroup = built.group;
   st.scene.add(built.group);
