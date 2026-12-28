@@ -203,10 +203,34 @@
   <body>
     <canvas id="game"></canvas>
 
+    <!-- ============================== LOADING SCREEN ============================== -->
+    <div id="vf-loader" aria-label="Loading VOX FIRE">
+      <div class="vfl-inner">
+        <div class="vfl-emblem">
+          <svg viewBox="0 0 64 64" width="64" height="64" aria-hidden="true">
+            <path d="M6 14L26 52L32 40L18 14H6Z" fill="#ff7a1a"/>
+            <path d="M58 14L38 52L32 40L46 14H58Z" fill="#ff9e42"/>
+            <path d="M23 14L32 33L41 14H23Z" fill="#ffffff"/>
+          </svg>
+        </div>
+        <div class="vfl-brand">VOX<span>FIRE</span><small>.io</small></div>
+        <div class="vfl-tagline">FIGHT &middot; SURVIVE &middot; WIN</div>
+        <div class="vfl-bar"><div class="vfl-fill" id="vf-loader-fill"></div></div>
+        <div class="vfl-meta"><span>Initializing PBR Shaders, Volumetric Clouds &amp; Lighting...</span><b id="vf-loader-pct">42%</b></div>
+      </div>
+    </div>
+
     <!-- ============================== MENU ============================== -->
     <div id="menu">
       <header class="menu-top">
-        <h1 class="logo" title="VOX FIRE — Free Online Multiplayer 3D FPV Game">VOX<span>FIRE</span><small>.io</small></h1>
+        <h1 class="logo" title="VOX FIRE — Free Online Multiplayer 3D FPV Game">
+          <svg class="logo-mark" viewBox="0 0 64 64" width="38" height="38" aria-hidden="true">
+            <path d="M6 14L26 52L32 40L18 14H6Z" fill="#ff7a1a"/>
+            <path d="M58 14L38 52L32 40L46 14H58Z" fill="#ff9e42"/>
+            <path d="M23 14L32 33L41 14H23Z" fill="#ffffff"/>
+          </svg>
+          VOX<span>FIRE</span><small>.io</small>
+        </h1>
         <button type="button" class="player-chip" id="chip-tag-btn" title="Click to change Player Tag">
           <div class="lvl" id="chip-level">1</div>
           <div class="chip-info">
@@ -414,6 +438,7 @@
               <label class="opt check" id="s-autofire-row"><input type="checkbox" id="s-autofire" checked /> <span>Auto-Fire (Mobile &amp; Tablet)</span></label>
               <label class="opt check"><input type="checkbox" id="s-fps" /> <span>Show FPS</span></label>
               <label class="opt check"><input type="checkbox" id="s-invert" /> <span>Invert Y axis</span></label>
+              <label class="opt check"><input type="checkbox" id="s-motionblur" /> <span>Enable Motion Blur</span></label>
             </div>
           </section>
 

@@ -3913,4 +3913,218 @@ body.touch-ui #s-autofire-row {
   display: flex;
 }
 
+/* ============================== AAA TACTICAL LOADING SCREEN ============================== */
+
+#vf-loader {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background:
+    radial-gradient(ellipse at 50% 42%, rgba(255, 122, 26, 0.16) 0%, rgba(7, 10, 18, 0.96) 60%),
+    linear-gradient(180deg, #060911 0%, #0d131f 55%, #060911 100%);
+  transition: opacity 0.45s ease, visibility 0.45s ease;
+}
+
+#vf-loader.done {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.vfl-inner {
+  width: min(460px, 88vw);
+  text-align: center;
+  padding: 28px;
+}
+
+.vfl-emblem {
+  margin-bottom: 10px;
+  filter: drop-shadow(0 0 22px rgba(255, 122, 26, 0.55));
+}
+
+.vfl-brand {
+  font-family: 'Black Ops One', cursive;
+  font-size: 46px;
+  letter-spacing: 3px;
+  line-height: 1;
+  color: #f4f7fc;
+  text-shadow: 0 6px 28px rgba(0, 0, 0, 0.85);
+}
+
+.vfl-brand span {
+  color: #ff7a1a;
+}
+
+.vfl-brand small {
+  font-family: 'Chakra Petch', sans-serif;
+  font-size: 18px;
+  font-weight: 700;
+  color: #4cd4ff;
+  margin-left: 4px;
+}
+
+.vfl-tagline {
+  margin: 10px 0 24px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 4px;
+  color: #ffb347;
+  text-shadow: 0 2px 10px rgba(255, 122, 26, 0.4);
+}
+
+.vfl-bar {
+  height: 8px;
+  width: 100%;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  box-shadow: inset 0 1px 4px rgba(0, 0, 0, 0.6);
+}
+
+.vfl-fill {
+  height: 100%;
+  width: 42%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #ff4e1a, #ff7a1a, #ffb347);
+  box-shadow: 0 0 18px rgba(255, 122, 26, 0.75);
+  transition: width 0.35s ease;
+}
+
+.vfl-meta {
+  margin-top: 10px;
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+  color: #93a3bd;
+  letter-spacing: 0.4px;
+}
+
+.vfl-meta b {
+  color: #ffb347;
+}
+
+/* ============================== AAA TACTICAL TOP-NAV SHELL ============================== */
+
+#menu {
+  background:
+    radial-gradient(ellipse at 18% 48%, rgba(255, 122, 26, 0.14) 0%, transparent 45%),
+    radial-gradient(ellipse at 82% 20%, rgba(76, 212, 255, 0.09) 0%, transparent 45%),
+    linear-gradient(180deg, rgba(6, 9, 16, 0.86) 0%, rgba(7, 10, 18, 0.48) 45%, rgba(6, 9, 16, 0.9) 100%);
+  backdrop-filter: blur(5px);
+}
+
+.menu-top {
+  max-width: 1240px;
+  padding: 10px 16px;
+  background: rgba(10, 14, 23, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 14px;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.52);
+  backdrop-filter: blur(14px);
+}
+
+.logo {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 32px;
+}
+
+.logo-mark {
+  filter: drop-shadow(0 0 12px rgba(255, 122, 26, 0.5));
+  flex-shrink: 0;
+}
+
+.menu-body {
+  max-width: 1240px;
+  grid-template-columns: 1fr;
+  grid-template-rows: auto 1fr;
+  gap: 14px;
+}
+
+.tabs {
+  flex-direction: row;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px;
+  background: rgba(10, 14, 23, 0.78);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-radius: 12px;
+  backdrop-filter: blur(12px);
+}
+
+.tab {
+  padding: 9px 20px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  border-radius: 8px;
+  background: transparent;
+  border-color: transparent;
+}
+
+.tab:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.tab.active {
+  background: linear-gradient(135deg, #ff7a1a, #ff511a);
+  border-color: #ffb347;
+  color: #110903;
+  font-weight: 700;
+  box-shadow: 0 0 22px rgba(255, 122, 26, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+.panels {
+  background: rgba(11, 16, 25, 0.84);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 16px;
+  backdrop-filter: blur(16px);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.58), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+#deploy.btn.primary,
+.btn.primary#deploy {
+  background: linear-gradient(135deg, #ff8f24, #ff551a);
+  color: #120802;
+  border: 1px solid #ffd28a;
+  box-shadow: 0 6px 26px rgba(255, 110, 26, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+  padding: 14px 34px;
+  letter-spacing: 1.8px;
+}
+
+#deploy.btn.primary:hover {
+  transform: translateY(-1px) scale(1.02);
+  box-shadow: 0 10px 34px rgba(255, 122, 26, 0.68);
+}
+
+@media (max-width: 720px) {
+  .menu-top {
+    padding: 8px 10px;
+  }
+  .logo {
+    font-size: 24px;
+  }
+  .logo-mark {
+    width: 28px;
+    height: 28px;
+  }
+  .tabs {
+    justify-content: flex-start;
+    overflow-x: auto;
+    flex-wrap: nowrap;
+  }
+  .tab {
+    padding: 8px 12px;
+    font-size: 11px;
+    flex-shrink: 0;
+  }
+}
+
 

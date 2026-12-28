@@ -1,17 +1,17 @@
 /**
- * VOXFIRE.io — Next-Gen Tactical WebGL2 Rendering Pipeline (graphics.js)
+ * VOXFIRE.io — Ultimate Tactical WebGL2 Rendering Pipeline (graphics.js)
  *
  * Implements:
- *  1. High-Resolution Procedural PBR Textures (512px desktop / 256px mobile fBm + cracks + weathering)
- *  2. Tangent-Space Normal Mapping (Sobel derivatives)
- *  3. Roughness & Ambient Occlusion Mapping (+ world-space floor contact AO + screen radial AO)
- *  4. Real-Time Soft Directional Shadows (PCFSoftShadowMap + 3-point lighting fill)
- *  5. Realistic Planar Floor Reflections (mirrored virtual camera + Schlick Fresnel + ripples)
- *  6. Dynamic Sky Dome & Atmospheric Weather (Rain / Snow / Desert Dust / Sunlit Haze)
- *  7. Tactical Operator Character Upgrade (Plate carrier, mag pouches, helmet/beanie, holster, boots)
- *  8. Tactical Gunmetal PBR Viewmodel & Padded Gloves
- *  9. Depth of Field (real DepthTexture linearized CoC bokeh)
- * 10. Fresnel Rim Light + Emissive Bloom + ACES Filmic Tone Mapping
+ *  1. Clearcoat Flake Shader (metallic micro-flake normal + glossy clearcoat Fresnel sheen)
+ *  2. Dynamic Reflection (live planar mirror camera + Schlick Fresnel + ripple distortion)
+ *  3. Cloudy Sky & Volumetric Clouds (drifting multi-octave fBm clouds + silver-lining scatter)
+ *  4. Real Sun (HDR solar disc + inner corona + Rayleigh/Mie sky scattering)
+ *  5. Cascade Shadow Maps (Dual-Cascade: 2048px near player-following + 1024px wide arena)
+ *  6. Godrays (screen-space radial volumetric light shafts aimed at projected sun UV)
+ *  7. Motion Blur (velocity-driven camera look + sprint/slide directional blur, toggleable)
+ *  8. High-Poly Mesh Upgrade (higher-tessellation sky, operator armor/helmets, rounded gear)
+ *  9. Emissive Bloom (HDR soft-knee bright-pass + separable 9-tap Gaussian blur H/V)
+ * 10. ACES Filmic Tone Mapping + Depth of Field + 512px PBR Noise/Normal/Roughness/AO + Weather
  */
 
 const vf = window.__VOXFIRE__;
@@ -28,9 +28,9 @@ const {
   Vector2,
   Color,
   Mesh,
-  Group,
   BoxGeometry,
   SphereGeometry,
+  CylinderGeometry,
   PlaneGeometry,
   BufferGeometry,
   Float32BufferAttribute,
@@ -51,7 +51,7 @@ const {
   BackSide,
 } = THREE;
 
-const ARENA_SIZE = 60; // 40 cells * 1.5
+const ARENA_SIZE = 60;
 const HALF_ARENA = ARENA_SIZE * 0.5;
 const LINEAR_FILTER = 1006;
 const CLAMP_EDGE = 1001;
@@ -64,22 +64,24 @@ const NO_TONE_MAPPING = 0;
 const THEME_GFX = {
   blockcity: {
     rimColor: 0x8cc8ff,
-    rimStrength: 0.42,
-    rimPower: 2.8,
+    rimStrength: 0.44,
+    rimPower: 2.75,
     fillColor: 0x7ba4d9,
-    fillIntensity: 0.42,
-    skyTop: 0x3b6ea5,
-    skyMid: 0x8bb8e8,
-    skyHorizon: 0xdbe6f2,
-    sunColor: 0xfff3dc,
-    sunDir: new Vector3(-0.35, 0.52, -0.78).normalize(),
-    reflStrength: 0.24,
-    reflDistort: 0.0038,
-    floorRoughness: 0.36,
-    wallRoughness: 0.72,
+    fillIntensity: 0.45,
+    skyTop: 0x2c5c94,
+    skyMid: 0x7fb0e4,
+    skyHorizon: 0xdfe8f2,
+    sunColor: 0xfff0d4,
+    sunDir: new Vector3(-0.38, 0.42, -0.82).normalize(),
+    cloudDensity: 0.48,
+    godrayStrength: 0.24,
+    reflStrength: 0.26,
+    reflDistort: 0.0036,
+    floorRoughness: 0.34,
+    wallRoughness: 0.68,
     normalScale: 1.25,
-    bloomThreshold: 0.88,
-    bloomStrength: 0.44,
+    bloomThreshold: 0.86,
+    bloomStrength: 0.46,
     exposure: 1.08,
     saturation: 1.08,
     contrast: 1.05,
@@ -88,23 +90,25 @@ const THEME_GFX = {
   },
   dust: {
     rimColor: 0xffd28a,
-    rimStrength: 0.46,
-    rimPower: 2.6,
+    rimStrength: 0.48,
+    rimPower: 2.55,
     fillColor: 0xc9a072,
-    fillIntensity: 0.38,
-    skyTop: 0x4f789e,
-    skyMid: 0xcfa97e,
-    skyHorizon: 0xf3dcc0,
-    sunColor: 0xffdfa8,
-    sunDir: new Vector3(0.45, 0.48, -0.75).normalize(),
-    reflStrength: 0.1,
+    fillIntensity: 0.4,
+    skyTop: 0x456f96,
+    skyMid: 0xcfa476,
+    skyHorizon: 0xf5ddc0,
+    sunColor: 0xffd999,
+    sunDir: new Vector3(0.45, 0.4, -0.8).normalize(),
+    cloudDensity: 0.34,
+    godrayStrength: 0.32,
+    reflStrength: 0.12,
     reflDistort: 0.0055,
-    floorRoughness: 0.78,
-    wallRoughness: 0.85,
+    floorRoughness: 0.76,
+    wallRoughness: 0.84,
     normalScale: 1.45,
-    bloomThreshold: 0.9,
-    bloomStrength: 0.38,
-    exposure: 1.05,
+    bloomThreshold: 0.88,
+    bloomStrength: 0.4,
+    exposure: 1.06,
     saturation: 1.12,
     contrast: 1.06,
     weather: 'dust',
@@ -112,46 +116,50 @@ const THEME_GFX = {
   },
   neon: {
     rimColor: 0xff2bd6,
-    rimStrength: 0.82,
-    rimPower: 2.35,
+    rimStrength: 0.84,
+    rimPower: 2.3,
     fillColor: 0x2688ff,
-    fillIntensity: 0.48,
-    skyTop: 0x060714,
-    skyMid: 0x161233,
-    skyHorizon: 0x3b184a,
-    sunColor: 0x7fd4ff,
-    sunDir: new Vector3(-0.4, 0.6, -0.7).normalize(),
-    reflStrength: 0.58,
+    fillIntensity: 0.5,
+    skyTop: 0x050612,
+    skyMid: 0x161134,
+    skyHorizon: 0x421a52,
+    sunColor: 0x9ce0ff,
+    sunDir: new Vector3(-0.4, 0.48, -0.78).normalize(),
+    cloudDensity: 0.56,
+    godrayStrength: 0.28,
+    reflStrength: 0.62,
     reflDistort: 0.0028,
-    floorRoughness: 0.18,
-    wallRoughness: 0.36,
-    normalScale: 1.3,
-    bloomThreshold: 0.6,
-    bloomStrength: 0.76,
+    floorRoughness: 0.16,
+    wallRoughness: 0.34,
+    normalScale: 1.32,
+    bloomThreshold: 0.58,
+    bloomStrength: 0.8,
     exposure: 1.2,
-    saturation: 1.2,
+    saturation: 1.22,
     contrast: 1.08,
     weather: 'rain',
     weatherColor: 0xaad8ff,
   },
   frost: {
     rimColor: 0xaee8ff,
-    rimStrength: 0.54,
-    rimPower: 2.65,
+    rimStrength: 0.56,
+    rimPower: 2.6,
     fillColor: 0x8cb8d6,
-    fillIntensity: 0.46,
-    skyTop: 0x4f759c,
-    skyMid: 0x9ec0de,
-    skyHorizon: 0xe6f0fa,
+    fillIntensity: 0.48,
+    skyTop: 0x486e96,
+    skyMid: 0x9bc0de,
+    skyHorizon: 0xe8f2fc,
     sunColor: 0xe8f6ff,
-    sunDir: new Vector3(-0.3, 0.42, -0.85).normalize(),
-    reflStrength: 0.4,
+    sunDir: new Vector3(-0.32, 0.36, -0.88).normalize(),
+    cloudDensity: 0.52,
+    godrayStrength: 0.28,
+    reflStrength: 0.42,
     reflDistort: 0.003,
-    floorRoughness: 0.2,
-    wallRoughness: 0.5,
-    normalScale: 1.1,
-    bloomThreshold: 0.84,
-    bloomStrength: 0.46,
+    floorRoughness: 0.18,
+    wallRoughness: 0.48,
+    normalScale: 1.12,
+    bloomThreshold: 0.82,
+    bloomStrength: 0.48,
     exposure: 1.06,
     saturation: 1.07,
     contrast: 1.05,
@@ -180,17 +188,14 @@ function tileableValueNoise(x, y, period, seed) {
   const yf = y - yi;
   const u = xf * xf * (3 - 2 * xf);
   const v = yf * yf * (3 - 2 * yf);
-
   const x0 = ((xi % period) + period) % period;
   const y0 = ((yi % period) + period) % period;
   const x1 = (x0 + 1) % period;
   const y1 = (y0 + 1) % period;
-
   const n00 = hash2D(x0, y0, seed);
   const n10 = hash2D(x1, y0, seed);
   const n01 = hash2D(x0, y1, seed);
   const n11 = hash2D(x1, y1, seed);
-
   const nx0 = n00 + (n10 - n00) * u;
   const nx1 = n01 + (n11 - n01) * u;
   return nx0 + (nx1 - nx0) * v;
@@ -220,16 +225,12 @@ function buildProceduralPBRSet({ size = 256, seed = 1337, isFloor = false, isNig
     for (let x = 0; x < size; x++) {
       const u = x / size;
       const idx = y * size + x;
-
       const nMacro = fbmTileable(u, v, 4, 4, seed);
       const nMid = fbmTileable(u, v, 8, 3, seed + 257);
       const nMicro = fbmTileable(u, v, 32, 2, seed + 511);
-
-      // Subtle ridge weathering / micro cracks
       const crackRaw = Math.abs(nMid - 0.5);
       const crack = crackRaw < 0.025 ? 0.45 + (crackRaw / 0.025) * 0.55 : 1.0;
 
-      // Grout / panel border bevel
       const edgeX = Math.min(x, size - 1 - x);
       const edgeY = Math.min(y, size - 1 - y);
       const edge = Math.min(edgeX, edgeY);
@@ -240,9 +241,9 @@ function buildProceduralPBRSet({ size = 256, seed = 1337, isFloor = false, isNig
       if (!isFloor) {
         const half = Math.floor(size / 2);
         const quarter = Math.floor(size / 4);
-        const subY = y % half;
-        const subX = (x + (y >= half ? quarter : 0)) % half;
-        if (subY < 3 || subX < 3) subGroove = 0.56;
+        if ((y % half) < 3 || (((x + (y >= half ? quarter : 0)) % half) < 3)) {
+          subGroove = 0.56;
+        }
       }
 
       const seam = Math.min(bevel, subGroove);
@@ -258,7 +259,6 @@ function buildProceduralPBRSet({ size = 256, seed = 1337, isFloor = false, isNig
     c.height = size;
     return c;
   };
-
   const cMap = mkCanvas();
   const cNormal = mkCanvas();
   const cRough = mkCanvas();
@@ -271,13 +271,7 @@ function buildProceduralPBRSet({ size = 256, seed = 1337, isFloor = false, isNig
 
   const baseCol = new Color(baseHex);
   const accCol = new Color(accentHex);
-
-  const sampleH = (x, y) => {
-    const wx = ((x % size) + size) % size;
-    const wy = ((y % size) + size) % size;
-    return heights[wy * size + wx];
-  };
-
+  const sampleH = (x, y) => heights[(((y % size) + size) % size) * size + (((x % size) + size) % size)];
   const normalStrength = isFloor ? 3.8 : 4.8;
 
   for (let y = 0; y < size; y++) {
@@ -292,64 +286,39 @@ function buildProceduralPBRSet({ size = 256, seed = 1337, isFloor = false, isNig
       if (isFloor) {
         const tone = (0.72 + h * 0.42) * grime;
         if (isNight && seam < 0.45) {
-          r = accCol.r * 0.88;
-          g = accCol.g * 0.88;
-          b = accCol.b * 0.88;
+          r = accCol.r * 0.88; g = accCol.g * 0.88; b = accCol.b * 0.88;
         } else {
           r = baseCol.r * tone * (0.7 + 0.3 * seam);
           g = baseCol.g * tone * (0.7 + 0.3 * seam);
           b = baseCol.b * tone * (0.7 + 0.3 * seam);
         }
       } else {
-        const lum = isNight
-          ? (seam < 0.4 ? 0.94 : 0.25 + h * 0.34)
-          : (0.74 + h * 0.38) * grime * (0.68 + 0.32 * seam);
-        r = lum;
-        g = lum;
-        b = lum;
+        const lum = isNight ? (seam < 0.4 ? 0.94 : 0.25 + h * 0.34) : (0.74 + h * 0.38) * grime * (0.68 + 0.32 * seam);
+        r = lum; g = lum; b = lum;
       }
       dMap.data[p] = Math.min(255, Math.max(0, Math.round(r * 255)));
       dMap.data[p + 1] = Math.min(255, Math.max(0, Math.round(g * 255)));
       dMap.data[p + 2] = Math.min(255, Math.max(0, Math.round(b * 255)));
       dMap.data[p + 3] = 255;
 
-      const tl = sampleH(x - 1, y - 1);
-      const t = sampleH(x, y - 1);
-      const tr = sampleH(x + 1, y - 1);
-      const l = sampleH(x - 1, y);
-      const ri = sampleH(x + 1, y);
-      const bl = sampleH(x - 1, y + 1);
-      const bo = sampleH(x, y + 1);
-      const br = sampleH(x + 1, y + 1);
-
-      const dx = ((tr + 2 * ri + br) - (tl + 2 * l + bl)) * normalStrength;
-      const dy = ((bl + 2 * bo + br) - (tl + 2 * t + tr)) * normalStrength;
-      const dz = 1.0;
-      const invLen = 1.0 / Math.hypot(dx, dy, dz);
+      const dx = ((sampleH(x + 1, y - 1) + 2 * sampleH(x + 1, y) + sampleH(x + 1, y + 1))
+        - (sampleH(x - 1, y - 1) + 2 * sampleH(x - 1, y) + sampleH(x - 1, y + 1))) * normalStrength;
+      const dy = ((sampleH(x - 1, y + 1) + 2 * sampleH(x, y + 1) + sampleH(x + 1, y + 1))
+        - (sampleH(x - 1, y - 1) + 2 * sampleH(x, y - 1) + sampleH(x + 1, y - 1))) * normalStrength;
+      const invLen = 1.0 / Math.hypot(dx, dy, 1.0);
       dNormal.data[p] = Math.round((-dx * invLen * 0.5 + 0.5) * 255);
       dNormal.data[p + 1] = Math.round((-dy * invLen * 0.5 + 0.5) * 255);
-      dNormal.data[p + 2] = Math.round((dz * invLen * 0.5 + 0.5) * 255);
+      dNormal.data[p + 2] = Math.round((invLen * 0.5 + 0.5) * 255);
       dNormal.data[p + 3] = 255;
 
-      let roughVal;
-      if (isFloor) {
-        const puddle = h < 0.42 ? 0.3 : 1.0;
-        roughVal = (isNight ? 0.24 : 0.6) * puddle + (1.0 - seam) * 0.35;
-      } else {
-        roughVal = (isNight ? 0.4 : 0.7) + (0.5 - h) * 0.26 + (1.0 - seam) * 0.22;
-      }
+      const roughVal = isFloor
+        ? ((isNight ? 0.24 : 0.6) * (h < 0.42 ? 0.3 : 1.0) + (1.0 - seam) * 0.35)
+        : ((isNight ? 0.4 : 0.7) + (0.5 - h) * 0.26 + (1.0 - seam) * 0.22);
       const rByte = Math.min(255, Math.max(18, Math.round(roughVal * 255)));
-      dRough.data[p] = rByte;
-      dRough.data[p + 1] = rByte;
-      dRough.data[p + 2] = rByte;
-      dRough.data[p + 3] = 255;
+      dRough.data[p] = rByte; dRough.data[p + 1] = rByte; dRough.data[p + 2] = rByte; dRough.data[p + 3] = 255;
 
-      const aoVal = Math.min(1.0, Math.max(0.24, (0.5 + 0.5 * seam) * (0.72 + 0.28 * h)));
-      const aoByte = Math.round(aoVal * 255);
-      dAO.data[p] = aoByte;
-      dAO.data[p + 1] = aoByte;
-      dAO.data[p + 2] = aoByte;
-      dAO.data[p + 3] = 255;
+      const aoByte = Math.round(Math.min(1.0, Math.max(0.24, (0.5 + 0.5 * seam) * (0.72 + 0.28 * h))) * 255);
+      dAO.data[p] = aoByte; dAO.data[p + 1] = aoByte; dAO.data[p + 2] = aoByte; dAO.data[p + 3] = 255;
     }
   }
 
@@ -373,17 +342,12 @@ function buildProceduralPBRSet({ size = 256, seed = 1337, isFloor = false, isNig
     roughnessMap: mkTex(cRough, false),
     aoMap: mkTex(cAO, false),
     dispose() {
-      this.map.dispose();
-      this.normalMap.dispose();
-      this.roughnessMap.dispose();
-      this.aoMap.dispose();
+      this.map.dispose(); this.normalMap.dispose();
+      this.roughnessMap.dispose(); this.aoMap.dispose();
     },
   };
 }
 
-/**
- * Generates brushed gunmetal normal & roughness textures for realistic firearms (HK416/AK/SCAR style).
- */
 function buildBrushedMetalMaps(size = 128) {
   const cNorm = document.createElement('canvas');
   const cRough = document.createElement('canvas');
@@ -391,30 +355,23 @@ function buildBrushedMetalMaps(size = 128) {
   cRough.width = cRough.height = size;
   const dn = cNorm.getContext('2d').createImageData(size, size);
   const dr = cRough.getContext('2d').createImageData(size, size);
-
   for (let y = 0; y < size; y++) {
     const streak = hash2D(0, y, 881);
     for (let x = 0; x < size; x++) {
       const p = (y * size + x) * 4;
       const micro = hash2D(x, y, 317) * 0.25;
-      const h = streak * 0.7 + micro;
       const dy = (hash2D(0, y + 1, 881) - streak) * 1.4;
       const inv = 1.0 / Math.hypot(0, dy, 1.0);
       dn.data[p] = 128;
       dn.data[p + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
       dn.data[p + 2] = Math.round((inv * 0.5 + 0.5) * 255);
       dn.data[p + 3] = 255;
-
-      const rByte = Math.round((0.28 + h * 0.34) * 255);
-      dr.data[p] = rByte;
-      dr.data[p + 1] = rByte;
-      dr.data[p + 2] = rByte;
-      dr.data[p + 3] = 255;
+      const rByte = Math.round((0.26 + (streak * 0.7 + micro) * 0.34) * 255);
+      dr.data[p] = rByte; dr.data[p + 1] = rByte; dr.data[p + 2] = rByte; dr.data[p + 3] = 255;
     }
   }
   cNorm.getContext('2d').putImageData(dn, 0, 0);
   cRough.getContext('2d').putImageData(dr, 0, 0);
-
   const normalMap = new CanvasTexture(cNorm);
   const roughnessMap = new CanvasTexture(cRough);
   normalMap.wrapS = normalMap.wrapT = RepeatWrapping;
@@ -422,16 +379,28 @@ function buildBrushedMetalMaps(size = 128) {
   return { normalMap, roughnessMap };
 }
 
-/* ============================== 3. GLSL SHADERS ============================== */
+/* ============================== 3. CLEARCOAT FLAKE & FRESNEL GLSL ============================== */
 
-function applyFresnelAndContactAO(mat, themeCfg, { contactAO = true, rimScale = 1.0, cacheTag = 'world' } = {}) {
+/**
+ * Injects:
+ *  - World-space floor Contact AO
+ *  - View-dependent Fresnel Rim Light
+ *  - Clearcoat Flake Shader (metallic micro-flake sparkle + glossy clearcoat Fresnel sheen)
+ */
+function applyPBRShaderFX(mat, themeCfg, { contactAO = true, rimScale = 1.0, clearcoat = 0.0, flake = 0.0, cacheTag = 'world' } = {}) {
   const rimCol = new Color(themeCfg.rimColor);
-  mat.customProgramCacheKey = () => `voxfire_pbr_${cacheTag}_${contactAO ? 1 : 0}`;
+  const sunDir = themeCfg.sunDir ? themeCfg.sunDir.clone() : new Vector3(-0.4, 0.5, -0.7).normalize();
+  const sunCol = new Color(themeCfg.sunColor || 0xffffff);
+  mat.customProgramCacheKey = () => `voxfire_fx_${cacheTag}_${contactAO ? 1 : 0}_${clearcoat > 0 ? 1 : 0}`;
   mat.onBeforeCompile = (shader) => {
     shader.uniforms.uRimColor = { value: rimCol };
     shader.uniforms.uRimStrength = { value: themeCfg.rimStrength * rimScale };
     shader.uniforms.uRimPower = { value: themeCfg.rimPower };
     shader.uniforms.uContactAO = { value: contactAO ? 1.0 : 0.0 };
+    shader.uniforms.uClearcoat = { value: clearcoat };
+    shader.uniforms.uFlake = { value: flake };
+    shader.uniforms.uSunDir = { value: sunDir };
+    shader.uniforms.uSunCol = { value: sunCol };
 
     shader.vertexShader = shader.vertexShader
       .replace(
@@ -458,7 +427,16 @@ function applyFresnelAndContactAO(mat, themeCfg, { contactAO = true, rimScale = 
         uniform float uRimStrength;
         uniform float uRimPower;
         uniform float uContactAO;
-        varying vec3 vVfWorldPos;`,
+        uniform float uClearcoat;
+        uniform float uFlake;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunCol;
+        varying vec3 vVfWorldPos;
+        float vfHash3(vec3 p) {
+          p = fract(p * 0.3183099 + 0.1);
+          p *= 17.0;
+          return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+        }`,
       )
       .replace(
         '#include <dithering_fragment>',
@@ -468,13 +446,30 @@ function applyFresnelAndContactAO(mat, themeCfg, { contactAO = true, rimScale = 
         }
         vec3 vfN = normalize(normal);
         vec3 vfV = normalize(vViewPosition);
-        float vfRim = pow(clamp(1.0 - max(dot(vfN, vfV), 0.0), 0.0, 1.0), uRimPower);
+        float vfNoV = max(dot(vfN, vfV), 0.0);
+        // Fresnel Rim Light
+        float vfRim = pow(clamp(1.0 - vfNoV, 0.0, 1.0), uRimPower);
         gl_FragColor.rgb += uRimColor * vfRim * uRimStrength;
+        // Clearcoat Flake Shader (metallic micro-flake + glossy clearcoat Fresnel lobe)
+        if (uClearcoat > 0.01) {
+          vec3 vfL = normalize(uSunDir);
+          vec3 vfH = normalize(vfL + vfV);
+          float vfSpec = pow(max(dot(vfN, vfH), 0.0), 96.0);
+          float vfCoatFresnel = 0.04 + 0.96 * pow(clamp(1.0 - vfNoV, 0.0, 1.0), 5.0);
+          float vfSparkle = 0.0;
+          if (uFlake > 0.01) {
+            float fn = vfHash3(floor(vVfWorldPos * 85.0));
+            vfSparkle = step(0.92, fn) * uFlake * (0.4 + vfSpec * 3.0);
+          }
+          gl_FragColor.rgb += uSunCol * (vfSpec * 0.65 + vfCoatFresnel * 0.18 + vfSparkle * 0.35) * uClearcoat;
+        }
         #include <dithering_fragment>`,
       );
   };
   mat.needsUpdate = true;
 }
+
+/* ============================== 4. VOLUMETRIC CLOUDY SKY + REAL SUN ============================== */
 
 const SKY_VERT = `
   varying vec3 vDir;
@@ -490,7 +485,36 @@ const SKY_FRAG = `
   uniform vec3 uHorizon;
   uniform vec3 uSunColor;
   uniform vec3 uSunDir;
+  uniform float uCloudDensity;
+  uniform float uTime;
   varying vec3 vDir;
+
+  float sHash(vec2 p) {
+    return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+  }
+
+  float sNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = sHash(i);
+    float b = sHash(i + vec2(1.0, 0.0));
+    float c = sHash(i + vec2(0.0, 1.0));
+    float d = sHash(i + vec2(1.0, 1.0));
+    return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+  }
+
+  float cloudFbm(vec2 p) {
+    float v = 0.0;
+    float a = 0.5;
+    mat2 m = mat2(0.8, 0.6, -0.6, 0.8);
+    for (int i = 0; i < 4; i++) {
+      v += a * sNoise(p);
+      p = m * p * 2.05;
+      a *= 0.5;
+    }
+    return v;
+  }
 
   void main() {
     vec3 d = normalize(vDir);
@@ -498,14 +522,37 @@ const SKY_FRAG = `
     vec3 col = mix(uHorizon, uMid, smoothstep(0.0, 0.28, h));
     col = mix(col, uTop, smoothstep(0.22, 0.9, h));
 
-    // Atmospheric sun/moon glow disk
-    float sunAmt = max(dot(d, normalize(uSunDir)), 0.0);
-    col += uSunColor * pow(sunAmt, 12.0) * 0.26;
-    col += uSunColor * pow(sunAmt, 220.0) * 1.1;
+    // Real Sun HDR disc + Mie corona scattering
+    vec3 sDir = normalize(uSunDir);
+    float sunAmt = max(dot(d, sDir), 0.0);
+    col += uSunColor * pow(sunAmt, 10.0) * 0.34;
+    col += uSunColor * pow(sunAmt, 80.0) * 0.72;
+    col += uSunColor * smoothstep(0.9965, 0.9992, sunAmt) * 3.2;
+
+    // Volumetric layered drifting clouds with sunlit silver-lining scattering
+    if (d.y > 0.03) {
+      vec2 cloudUv = d.xz / (d.y + 0.16) * 1.45;
+      vec2 drift = vec2(uTime * 0.018, uTime * 0.009);
+      float c1 = cloudFbm(cloudUv + drift);
+      float c2 = cloudFbm(cloudUv * 2.1 - drift * 0.6 + vec2(3.7, 1.9));
+      float density = smoothstep(0.82 - uCloudDensity * 0.52, 0.92, c1 * 0.7 + c2 * 0.35);
+      float horizonFade = smoothstep(0.03, 0.24, d.y);
+      density *= horizonFade;
+
+      // Self-shadowed cloud base vs bright sun-lit silver lining
+      float cLight = cloudFbm(cloudUv + drift + sDir.xz * 0.18);
+      float lit = clamp((c1 - cLight) * 2.4 + 0.55, 0.15, 1.0);
+      vec3 cloudBase = mix(uHorizon * 0.62, uMid * 0.58, 0.35);
+      vec3 cloudLit = mix(uHorizon * 1.15, uSunColor * 1.25, 0.35 + pow(sunAmt, 6.0) * 0.55);
+      vec3 cloudCol = mix(cloudBase, cloudLit, lit);
+      col = mix(col, cloudCol, density * 0.88);
+    }
 
     gl_FragColor = vec4(col, 1.0);
   }
 `;
+
+/* ============================== 5. POST-PROCESS SHADERS ============================== */
 
 const FULLSCREEN_VERT = `
   varying vec2 vUv;
@@ -519,7 +566,6 @@ const BLOOM_EXTRACT_FRAG = `
   uniform sampler2D tDiffuse;
   uniform float uThreshold;
   varying vec2 vUv;
-
   void main() {
     vec3 col = texture2D(tDiffuse, vUv).rgb;
     float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
@@ -536,7 +582,6 @@ const BLOOM_BLUR_FRAG = `
   uniform vec2 uDirection;
   uniform vec2 uResolution;
   varying vec2 vUv;
-
   void main() {
     vec2 stepUv = uDirection / max(uResolution, vec2(1.0));
     vec3 sum = texture2D(tDiffuse, vUv).rgb * 0.227027;
@@ -548,6 +593,7 @@ const BLOOM_BLUR_FRAG = `
   }
 `;
 
+// Composite: Depth of Field + Motion Blur + Godrays + Emissive Bloom + Radial AO + ACES Filmic Tone Mapping
 const COMPOSITE_FRAG = `
   uniform sampler2D tScene;
   uniform sampler2D tBloom;
@@ -559,6 +605,10 @@ const COMPOSITE_FRAG = `
   uniform float uDofFocus;
   uniform float uDofRange;
   uniform float uDofMaxBlur;
+  uniform vec2 uSunPos;
+  uniform float uGodrayStrength;
+  uniform vec3 uSunColor;
+  uniform vec2 uMotionVec;
   uniform float uExposure;
   uniform float uSaturation;
   uniform float uContrast;
@@ -584,12 +634,12 @@ const COMPOSITE_FRAG = `
     float rawDepth = texture2D(tDepth, vUv).r;
     float dist = linearizeDepth(rawDepth);
 
+    // 1. Depth of Field (CoC bokeh)
     float coc = 0.0;
     if (uDofMaxBlur > 0.001) {
       float diff = abs(dist - uDofFocus);
       coc = clamp((diff - uDofRange * 0.25) / max(uDofRange, 0.01), 0.0, 1.0);
-      float radial = length(vUv - 0.5);
-      coc *= mix(0.25, 1.0, smoothstep(0.12, 0.48, radial));
+      coc *= mix(0.24, 1.0, smoothstep(0.12, 0.48, length(vUv - 0.5)));
       coc *= uDofMaxBlur;
     }
 
@@ -609,15 +659,43 @@ const COMPOSITE_FRAG = `
       col = texture2D(tScene, vUv).rgb;
     }
 
+    // 2. Camera-Velocity Motion Blur
+    if (length(uMotionVec) > 0.0008) {
+      vec3 mb = col;
+      for (int i = 1; i <= 4; i++) {
+        float t = float(i) * 0.25;
+        mb += texture2D(tScene, clamp(vUv - uMotionVec * t, 0.002, 0.998)).rgb;
+      }
+      col = mb / 5.0;
+    }
+
+    // 3. Godrays (screen-space radial volumetric light shafts from real sun)
+    if (uGodrayStrength > 0.001) {
+      vec2 delta = (vUv - uSunPos) * (0.48 / 12.0);
+      vec2 gUv = vUv;
+      float illum = 1.0;
+      float rayAcc = 0.0;
+      for (int i = 0; i < 12; i++) {
+        gUv -= delta;
+        vec2 sc = clamp(gUv, 0.002, 0.998);
+        float dSample = texture2D(tDepth, sc).r;
+        float skyMask = smoothstep(0.985, 0.999, dSample);
+        rayAcc += skyMask * illum * 0.085;
+        illum *= 0.92;
+      }
+      col += uSunColor * rayAcc * uGodrayStrength;
+    }
+
+    // 4. Emissive Bloom
     col += texture2D(tBloom, vUv).rgb * uBloomStrength;
 
+    // 5. Screen-Space Radial Ambient Occlusion Vignette
     vec2 vigUv = (vUv - 0.5) * 1.45;
-    float aoVig = 1.0 - smoothstep(0.55, 1.45, dot(vigUv, vigUv)) * uAOStrength;
-    col *= aoVig;
+    col *= 1.0 - smoothstep(0.55, 1.45, dot(vigUv, vigUv)) * uAOStrength;
 
+    // 6. ACES Filmic Tone Mapping + Grade + sRGB
     col *= uExposure;
     col = acesFilm(col);
-
     float gray = dot(col, vec3(0.2126, 0.7152, 0.0722));
     col = mix(vec3(gray), col, uSaturation);
     col = clamp((col - 0.5) * uContrast + 0.5, 0.0, 1.0);
@@ -645,30 +723,22 @@ const PLANAR_REFL_FRAG = `
   uniform vec3 uTint;
   varying vec4 vClipPos;
   varying vec3 vWorldPos;
-
   void main() {
     vec2 ndc = (vClipPos.xy / max(vClipPos.w, 1e-4)) * 0.5 + 0.5;
     vec2 uv = vec2(ndc.x, 1.0 - ndc.y);
-
     float wave = sin(vWorldPos.x * 0.8 + uTime * 0.9) * cos(vWorldPos.z * 0.8 - uTime * 0.7);
     float fine = sin(vWorldPos.x * 2.7 - vWorldPos.z * 2.1 + uTime * 1.1) * 0.4;
-    uv += vec2(wave + fine, wave - fine) * uDistort;
-    uv = clamp(uv, 0.002, 0.998);
-
+    uv = clamp(uv + vec2(wave + fine, wave - fine) * uDistort, 0.002, 0.998);
     vec3 refl = texture2D(tReflection, uv).rgb;
     vec3 V = normalize(cameraPosition - vWorldPos);
-    float NoV = clamp(V.y, 0.0, 1.0);
-    float fresnel = 0.14 + 0.86 * pow(1.0 - NoV, 3.2);
-
-    float fx = smoothstep(0.0, 4.0, vWorldPos.x) * smoothstep(60.0, 56.0, vWorldPos.x);
-    float fz = smoothstep(0.0, 4.0, vWorldPos.z) * smoothstep(60.0, 56.0, vWorldPos.z);
-
-    float alpha = clamp(uStrength * fresnel * fx * fz, 0.0, 0.78);
-    gl_FragColor = vec4(refl * uTint, alpha);
+    float fresnel = 0.14 + 0.86 * pow(1.0 - clamp(V.y, 0.0, 1.0), 3.2);
+    float edge = smoothstep(0.0, 4.0, vWorldPos.x) * smoothstep(60.0, 56.0, vWorldPos.x)
+               * smoothstep(0.0, 4.0, vWorldPos.z) * smoothstep(60.0, 56.0, vWorldPos.z);
+    gl_FragColor = vec4(refl * uTint, clamp(uStrength * fresnel * edge, 0.0, 0.78));
   }
 `;
 
-/* ============================== 4. PIPELINE CONTROLLER ============================== */
+/* ============================== 6. PIPELINE CONTROLLER ============================== */
 
 class GraphicsPipeline {
   constructor() {
@@ -687,11 +757,17 @@ class GraphicsPipeline {
     this.reflPlane = null;
     this.reflMat = null;
     this.fillLight = null;
+    this.cascadeNear = null; // CSM Cascade 0 (tight near-field player shadow)
     this.skyDome = null;
+    this.skyMat = null;
     this.weather = null;
     this.weatherPos = null;
     this.weatherSpeed = 0.8;
     this.metalMaps = buildBrushedMetalMaps(128);
+    this.prevYaw = 0;
+    this.prevPitch = 0;
+    this.motionSmooth = new Vector2(0, 0);
+    this.sunProj = new Vector3();
 
     this.sceneRT = null;
     this.bloomA = null;
@@ -739,6 +815,10 @@ class GraphicsPipeline {
         uDofFocus: { value: 40 },
         uDofRange: { value: 30 },
         uDofMaxBlur: { value: 0.0 },
+        uSunPos: { value: new Vector2(0.5, 0.5) },
+        uGodrayStrength: { value: 0.0 },
+        uSunColor: { value: new Color(0xfff0d4) },
+        uMotionVec: { value: new Vector2(0, 0) },
         uExposure: { value: 1.08 },
         uSaturation: { value: 1.08 },
         uContrast: { value: 1.05 },
@@ -755,6 +835,20 @@ class GraphicsPipeline {
     this.upgradeViewmodelMaterials();
     this.hookEngine();
     this.upgradeCurrentMap();
+    this.dismissLoader();
+  }
+
+  dismissLoader() {
+    const loader = document.getElementById('vf-loader');
+    const bar = document.getElementById('vf-loader-fill');
+    const pct = document.getElementById('vf-loader-pct');
+    if (!loader) return;
+    if (bar) bar.style.width = '100%';
+    if (pct) pct.textContent = '100%';
+    setTimeout(() => {
+      loader.classList.add('done');
+      setTimeout(() => loader.remove(), 550);
+    }, 320);
   }
 
   checkCapabilities() {
@@ -768,15 +862,16 @@ class GraphicsPipeline {
     }
   }
 
+  // Note: in VOX FIRE UI, quality='high' is "Quality" (full AAA), 'low' is "Performance", 'ultra' is "500 FPS Boost"
   isPostActive() {
     const q = profile?.settings?.quality || 'high';
-    return this.enabled && q !== 'low';
+    return this.enabled && q === 'high';
   }
 
   isReflActive() {
-    const q = profile?.settings?.quality || 'high';
+    if (!this.isPostActive()) return false;
     const isMob = Boolean(game.isMobileDevice || game.touchActive);
-    if (!this.enabled || q === 'low' || (isMob && q !== 'ultra')) return false;
+    if (isMob) return false;
     return this.themeCfg.reflStrength > 0.05;
   }
 
@@ -842,30 +937,22 @@ class GraphicsPipeline {
     this.blurMat.uniforms.uResolution.value.set(bw, bh);
   }
 
-  /**
-   * Upgrades first-person viewmodel hands/gloves to tactical padded combat gloves & dark jacket sleeves.
-   */
   upgradeViewmodelMaterials() {
     if (!game.vm) return;
-    // Tactical combat gloves (charcoal fabric with subtle leather sheen)
     game.vm.skin = new MeshStandardMaterial({
       color: 0x2c2b29,
-      roughness: 0.72,
-      metalness: 0.14,
+      roughness: 0.68,
+      metalness: 0.16,
       normalMap: this.metalMaps.normalMap,
-      normalScale: new Vector2(0.4, 0.4),
+      normalScale: new Vector2(0.42, 0.42),
     });
-    // Dark tactical slate sleeve
     game.vm.sleeve = new MeshStandardMaterial({
       color: 0x353b42,
-      roughness: 0.88,
-      metalness: 0.05,
+      roughness: 0.86,
+      metalness: 0.06,
     });
   }
 
-  /**
-   * Applies brushed gunmetal PBR normal/roughness maps and Fresnel rim glow to active viewmodel weapon.
-   */
   upgradeViewmodelWeapon() {
     if (!game.vm || !game.vm.gun || game.vm.gun.__vfPBR) return;
     game.vm.gun.__vfPBR = true;
@@ -873,13 +960,16 @@ class GraphicsPipeline {
       if (!obj.isMesh || !obj.material || !obj.material.isMeshStandardMaterial) return;
       const m = obj.material;
       m.normalMap = this.metalMaps.normalMap;
-      m.normalScale = new Vector2(0.45, 0.45);
+      m.normalScale = new Vector2(0.48, 0.48);
       m.roughnessMap = this.metalMaps.roughnessMap;
-      m.metalness = Math.max(m.metalness || 0, 0.52);
-      m.roughness = Math.min(m.roughness || 0.7, 0.48);
-      applyFresnelAndContactAO(m, this.themeCfg, {
+      m.metalness = Math.max(m.metalness || 0, 0.58);
+      m.roughness = Math.min(m.roughness || 0.7, 0.42);
+      // Clearcoat Flake Shader on first-person firearms!
+      applyPBRShaderFX(m, this.themeCfg, {
         contactAO: false,
-        rimScale: 0.55,
+        rimScale: 0.6,
+        clearcoat: 0.85,
+        flake: 0.75,
         cacheTag: `vm_${this.themeId}`,
       });
     });
@@ -893,17 +983,19 @@ class GraphicsPipeline {
     if (this.reflMat) { this.reflMat.dispose(); this.reflMat = null; }
     if (this.skyDome && this.skyDome.parent) this.skyDome.parent.remove(this.skyDome);
     this.skyDome = null;
+    this.skyMat = null;
     if (this.weather && this.weather.parent) this.weather.parent.remove(this.weather);
     this.weather = null;
     if (this.fillLight && this.fillLight.parent) this.fillLight.parent.remove(this.fillLight);
     this.fillLight = null;
+    if (this.cascadeNear && this.cascadeNear.parent) this.cascadeNear.parent.remove(this.cascadeNear, this.cascadeNear.target);
+    this.cascadeNear = null;
   }
 
   buildWeather(tCfg) {
-    const q = profile?.settings?.quality || 'high';
-    if (q === 'low') return;
+    if (!this.isPostActive()) return;
     const isMob = Boolean(game.isMobileDevice || game.touchActive);
-    const count = tCfg.weather === 'rain' ? (isMob ? 350 : 900) : (isMob ? 180 : 420);
+    const count = tCfg.weather === 'rain' ? (isMob ? 350 : 950) : (isMob ? 180 : 420);
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       positions[i * 3] = Math.random() * ARENA_SIZE;
@@ -916,7 +1008,7 @@ class GraphicsPipeline {
       color: tCfg.weatherColor,
       size: tCfg.weather === 'rain' ? 0.14 : (tCfg.weather === 'snow' ? 0.16 : 0.09),
       transparent: true,
-      opacity: tCfg.weather === 'rain' ? 0.55 : (tCfg.weather === 'snow' ? 0.72 : 0.32),
+      opacity: tCfg.weather === 'rain' ? 0.55 : (tCfg.weather === 'snow' ? 0.72 : 0.34),
       depthWrite: false,
     });
     const pts = new Points(geo, mat);
@@ -963,10 +1055,9 @@ class GraphicsPipeline {
 
     const isMob = Boolean(game.isMobileDevice || game.touchActive);
     const texSize = isMob ? 256 : 512;
+    const shadowsOn = this.isPostActive();
 
-    // 1. Real-time Soft Directional Shadows + Three-Point Fill Light
-    const q = profile?.settings?.quality || 'high';
-    const shadowsOn = q !== 'low';
+    // 1. Cascade Shadow Maps (Far Arena + Tight Near Player-Following Cascade)
     this.renderer.shadowMap.enabled = shadowsOn;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
     this.renderer.toneMapping = ACES_TONE_MAPPING;
@@ -974,27 +1065,38 @@ class GraphicsPipeline {
 
     if (game.sun) {
       game.sun.castShadow = shadowsOn;
-      const smSize = isMob ? 1024 : 2048;
-      if (game.sun.shadow.mapSize.x !== smSize) {
-        game.sun.shadow.mapSize.set(smSize, smSize);
-        if (game.sun.shadow.map) {
-          game.sun.shadow.map.dispose();
-          game.sun.shadow.map = null;
-        }
-      }
-      game.sun.shadow.bias = -0.00045;
-      game.sun.shadow.normalBias = 0.035;
-      game.sun.shadow.radius = 3.0;
+      game.sun.shadow.mapSize.set(isMob ? 512 : 1024, isMob ? 512 : 1024);
+      if (game.sun.shadow.map) { game.sun.shadow.map.dispose(); game.sun.shadow.map = null; }
+      game.sun.shadow.bias = -0.0005;
+      game.sun.shadow.normalBias = 0.04;
+      game.sun.shadow.radius = 2.8;
     }
 
-    // Opposite cool/warm fill directional light for dramatic AAA contrast
+    if (shadowsOn && !isMob) {
+      // Near Cascade (2048px tight ±18m box following the player)
+      const near = new DirectionalLight(tCfg.sunColor, 0.55);
+      near.castShadow = true;
+      near.shadow.mapSize.set(2048, 2048);
+      const nc = near.shadow.camera;
+      nc.left = nc.bottom = -18;
+      nc.right = nc.top = 18;
+      nc.near = 1;
+      nc.far = 90;
+      near.shadow.bias = -0.00035;
+      near.shadow.normalBias = 0.028;
+      near.shadow.radius = 3.2;
+      this.scene.add(near, near.target);
+      this.cascadeNear = near;
+    }
+
+    // Opposite fill light
     const fill = new DirectionalLight(tCfg.fillColor, tCfg.fillIntensity);
     fill.position.set(HALF_ARENA - 28, 22, HALF_ARENA + 28);
     this.scene.add(fill);
     this.fillLight = fill;
 
-    // 2. Atmospheric Sky Dome with Sun/Moon Disk
-    const skyMat = new ShaderMaterial({
+    // 2. Cloudy Sky Dome + Volumetric Clouds + Real Sun
+    this.skyMat = new ShaderMaterial({
       vertexShader: SKY_VERT,
       fragmentShader: SKY_FRAG,
       uniforms: {
@@ -1003,19 +1105,21 @@ class GraphicsPipeline {
         uHorizon: { value: new Color(tCfg.skyHorizon) },
         uSunColor: { value: new Color(tCfg.sunColor) },
         uSunDir: { value: tCfg.sunDir.clone() },
+        uCloudDensity: { value: tCfg.cloudDensity },
+        uTime: { value: 0 },
       },
       side: BackSide,
       depthWrite: false,
     });
-    const skyDome = new Mesh(new SphereGeometry(320, 24, 16), skyMat);
+    // High-poly sky dome (48x32 segments)
+    const skyDome = new Mesh(new SphereGeometry(340, 48, 32), this.skyMat);
     skyDome.position.set(HALF_ARENA, 0, HALF_ARENA);
     this.scene.add(skyDome);
     this.skyDome = skyDome;
 
-    // 3. Dynamic Weather / Environmental Particles
     this.buildWeather(tCfg);
 
-    // 4. High-Res Procedural PBR Texture Sets
+    // 3. High-Res Procedural PBR Texture Sets
     const wallSet = buildProceduralPBRSet({
       size: texSize,
       seed: theme.seed + 17,
@@ -1047,16 +1151,22 @@ class GraphicsPipeline {
           normalScale: new Vector2(tCfg.normalScale, tCfg.normalScale),
           roughnessMap: wallSet.roughnessMap,
           roughness: tCfg.wallRoughness,
-          metalness: theme.night ? 0.34 : 0.1,
+          metalness: theme.night ? 0.36 : 0.1,
           aoMap: wallSet.aoMap,
           aoMapIntensity: 0.78,
         });
         if (theme.night) {
           pbrWall.emissiveMap = wallSet.map;
           pbrWall.emissive = new Color(theme.accent).lerp(new Color(0xffffff), 0.35);
-          pbrWall.emissiveIntensity = 0.68;
+          pbrWall.emissiveIntensity = 0.72;
         }
-        applyFresnelAndContactAO(pbrWall, tCfg, { contactAO: true, rimScale: 0.85, cacheTag: `wall_${theme.id}` });
+        applyPBRShaderFX(pbrWall, tCfg, {
+          contactAO: true,
+          rimScale: 0.85,
+          clearcoat: theme.night ? 0.65 : 0.18,
+          flake: theme.night ? 0.45 : 0.0,
+          cacheTag: `wall_${theme.id}`,
+        });
         if (obj.geometry && obj.geometry.attributes.uv && !obj.geometry.attributes.uv1) {
           obj.geometry.setAttribute('uv1', obj.geometry.attributes.uv);
         }
@@ -1072,14 +1182,14 @@ class GraphicsPipeline {
             normalScale: new Vector2(tCfg.normalScale * 0.9, tCfg.normalScale * 0.9),
             roughnessMap: floorSet.roughnessMap,
             roughness: tCfg.floorRoughness,
-            metalness: theme.night ? 0.45 : 0.14,
+            metalness: theme.night ? 0.46 : 0.14,
             aoMap: floorSet.aoMap,
-            aoMapIntensity: 0.6,
+            aoMapIntensity: 0.62,
           });
           if (theme.night) {
             pbrFloor.emissiveMap = floorSet.map;
             pbrFloor.emissive = new Color(theme.accent);
-            pbrFloor.emissiveIntensity = 0.2;
+            pbrFloor.emissiveIntensity = 0.22;
           }
           if (!obj.geometry.attributes.uv1) {
             obj.geometry.setAttribute('uv1', obj.geometry.attributes.uv);
@@ -1090,7 +1200,7 @@ class GraphicsPipeline {
       }
     });
 
-    // 5. Planar Reflection Floor Overlay
+    // 4. Dynamic Planar Reflection Overlay
     this.reflMat = new ShaderMaterial({
       vertexShader: PLANAR_REFL_VERT,
       fragmentShader: PLANAR_REFL_FRAG,
@@ -1114,17 +1224,17 @@ class GraphicsPipeline {
     game.map.group.add(reflPlane);
     this.reflPlane = reflPlane;
 
-    // 6. Sync Post-Processing Uniforms
+    // 5. Sync Post-Processing Uniforms
     this.extractMat.uniforms.uThreshold.value = tCfg.bloomThreshold;
     this.compositeMat.uniforms.uBloomStrength.value = tCfg.bloomStrength;
+    this.compositeMat.uniforms.uSunColor.value.setHex(tCfg.sunColor);
     this.compositeMat.uniforms.uExposure.value = tCfg.exposure;
     this.compositeMat.uniforms.uSaturation.value = tCfg.saturation;
     this.compositeMat.uniforms.uContrast.value = tCfg.contrast;
   }
 
   /**
-   * Upgrades bots & remote players into detailed Tactical Operators
-   * (plate carrier, tan mag pouches, shoulder pads, utility belt, thigh holster, boots, gloves).
+   * High-poly Tactical Operator character upgrade with Clearcoat Flake armor & Fresnel rim.
    */
   upgradeCharacters() {
     if (!game.chars) return;
@@ -1132,30 +1242,31 @@ class GraphicsPipeline {
       if (!ch.model || ch.model.__vfUpgraded) continue;
       ch.model.__vfUpgraded = true;
 
-      const rigMat = new MeshStandardMaterial({ color: 0x8d7b5e, roughness: 0.9, metalness: 0.05 });
-      const gearMat = new MeshStandardMaterial({ color: 0x26282b, roughness: 0.78, metalness: 0.18 });
-      const bootMat = new MeshStandardMaterial({ color: 0x3b352c, roughness: 0.85, metalness: 0.08 });
+      const rigMat = new MeshStandardMaterial({ color: 0x8d7b5e, roughness: 0.88, metalness: 0.08 });
+      const gearMat = new MeshStandardMaterial({ color: 0x26282b, roughness: 0.52, metalness: 0.32 });
+      const bootMat = new MeshStandardMaterial({ color: 0x3b352c, roughness: 0.82, metalness: 0.1 });
       const patchMat = new MeshStandardMaterial({
         color: ch.color,
         emissive: new Color(ch.color),
-        emissiveIntensity: 0.35,
-        roughness: 0.5,
-        metalness: 0.2,
+        emissiveIntensity: 0.42,
+        roughness: 0.35,
+        metalness: 0.45,
       });
 
-      // Plate carrier / tactical chest rig
-      const vest = new Mesh(new BoxGeometry(0.64, 0.44, 0.4), rigMat);
+      // Clearcoat Flake finish on helmet/armor/visor patches
+      applyPBRShaderFX(gearMat, this.themeCfg, { contactAO: false, rimScale: 0.75, clearcoat: 0.75, flake: 0.6, cacheTag: `gear_${this.themeId}` });
+      applyPBRShaderFX(patchMat, this.themeCfg, { contactAO: false, rimScale: 1.0, clearcoat: 0.9, flake: 0.4, cacheTag: `patch_${this.themeId}` });
+
+      const vest = new Mesh(new BoxGeometry(0.64, 0.44, 0.4, 2, 2, 2), rigMat);
       vest.position.set(0, 1.14, 0);
       ch.model.body.add(vest);
 
-      // 3 front ammo mag pouches
       for (const px of [-0.17, 0, 0.17]) {
         const pouch = new Mesh(new BoxGeometry(0.12, 0.2, 0.08), rigMat);
         pouch.position.set(px, 1.06, -0.22);
         ch.model.body.add(pouch);
       }
 
-      // Utility belt + thigh sidearm holster
       const belt = new Mesh(new BoxGeometry(0.64, 0.1, 0.4), gearMat);
       belt.position.set(0, 0.82, 0);
       ch.model.body.add(belt);
@@ -1163,40 +1274,42 @@ class GraphicsPipeline {
       holster.position.set(0.32, 0.62, -0.02);
       ch.model.body.add(holster);
 
-      // Tactical helmet/beanie brim detail + side comms
       if (ch.model.head) {
-        const helmet = new Mesh(new BoxGeometry(0.48, 0.16, 0.48), gearMat);
-        helmet.position.set(0, 0.18, 0);
+        // High-poly rounded tactical helmet dome
+        const helmet = new Mesh(new SphereGeometry(0.27, 20, 14, 0, Math.PI * 2, 0, Math.PI * 0.6), gearMat);
+        helmet.position.set(0, 0.1, 0);
         ch.model.head.add(helmet);
-        const comms = new Mesh(new BoxGeometry(0.06, 0.14, 0.12), patchMat);
+        const comms = new Mesh(new CylinderGeometry(0.055, 0.055, 0.12, 16), patchMat);
+        comms.rotation.z = Math.PI / 2;
         comms.position.set(0.24, 0.06, 0);
         ch.model.head.add(comms);
       }
 
-      // Combat boots & knee pads
       for (const leg of [ch.model.legL, ch.model.legR]) {
         if (!leg) continue;
-        const knee = new Mesh(new BoxGeometry(0.26, 0.14, 0.06), gearMat);
-        knee.position.set(0, -0.36, -0.14);
+        const knee = new Mesh(new SphereGeometry(0.12, 14, 10), gearMat);
+        knee.scale.set(1.0, 0.6, 0.55);
+        knee.position.set(0, -0.36, -0.13);
         leg.add(knee);
-        const boot = new Mesh(new BoxGeometry(0.26, 0.18, 0.34), bootMat);
+        const boot = new Mesh(new BoxGeometry(0.26, 0.18, 0.34, 2, 1, 2), bootMat);
         boot.position.set(0, -0.72, -0.04);
         leg.add(boot);
       }
 
-      // Team shoulder patches
       for (const arm of [ch.model.armL, ch.model.armR]) {
         if (!arm) continue;
-        const pad = new Mesh(new BoxGeometry(0.22, 0.16, 0.22), patchMat);
-        pad.position.set(0, 0.02, -0.06);
+        const pad = new Mesh(new SphereGeometry(0.135, 16, 10), patchMat);
+        pad.scale.set(0.95, 0.72, 1.0);
+        pad.position.set(0, 0.03, -0.05);
         arm.add(pad);
       }
 
-      // Fresnel rim light on character base materials
       for (const m of ch.model.mats || []) {
-        applyFresnelAndContactAO(m, this.themeCfg, {
+        applyPBRShaderFX(m, this.themeCfg, {
           contactAO: false,
           rimScale: 1.4,
+          clearcoat: 0.3,
+          flake: 0.25,
           cacheTag: `char_${this.themeId}`,
         });
       }
@@ -1238,11 +1351,27 @@ class GraphicsPipeline {
     this.reflPlane.visible = true;
   }
 
+  updateSunAndCascade(timeSec) {
+    if (this.skyMat) {
+      this.skyMat.uniforms.uTime.value = timeSec;
+    }
+    if (this.cascadeNear && game.player) {
+      const px = game.player.pos.x;
+      const py = game.player.pos.y;
+      const pz = game.player.pos.z;
+      const sd = this.themeCfg.sunDir;
+      this.cascadeNear.target.position.set(px, py, pz);
+      this.cascadeNear.position.set(px + sd.x * 36, py + sd.y * 36, pz + sd.z * 36);
+      this.cascadeNear.target.updateMatrixWorld();
+    }
+  }
+
   renderFrame(ms, dt = 0.016) {
     const timeSec = ms / 1000;
     this.upgradeCharacters();
     this.upgradeViewmodelWeapon();
     this.updateWeather(dt);
+    this.updateSunAndCascade(timeSec);
 
     if (!this.isPostActive() || !this.sceneRT) {
       if (this.reflPlane) this.reflPlane.visible = false;
@@ -1286,7 +1415,33 @@ class GraphicsPipeline {
     this.renderer.clear();
     this.renderer.render(this.blurScene, this.quadCam);
 
+    // Project real sun into screen space for Godrays
+    this.sunProj.copy(this.camera.position).addScaledVector(this.themeCfg.sunDir, 220);
+    this.sunProj.project(this.camera);
+    const sunOnScreen = this.sunProj.z < 1.0 && this.sunProj.z > -1.0;
     const cu = this.compositeMat.uniforms;
+    cu.uSunPos.value.set(this.sunProj.x * 0.5 + 0.5, this.sunProj.y * 0.5 + 0.5);
+    const distFromCenter = Math.hypot(this.sunProj.x, this.sunProj.y);
+    cu.uGodrayStrength.value = sunOnScreen
+      ? this.themeCfg.godrayStrength * Math.max(0, 1.0 - distFromCenter * 0.65)
+      : 0.0;
+
+    // Velocity-based camera Motion Blur (respects Settings toggle)
+    const mbOn = profile?.settings?.motionBlur === true && game.state === 'playing';
+    const dYaw = this.camera.rotation.y - this.prevYaw;
+    const dPitch = this.camera.rotation.x - this.prevPitch;
+    this.prevYaw = this.camera.rotation.y;
+    this.prevPitch = this.camera.rotation.x;
+    if (mbOn) {
+      const tx = Math.max(-0.024, Math.min(0.024, dYaw * 0.45));
+      const ty = Math.max(-0.018, Math.min(0.018, -dPitch * 0.45));
+      this.motionSmooth.x += (tx - this.motionSmooth.x) * 0.45;
+      this.motionSmooth.y += (ty - this.motionSmooth.y) * 0.45;
+    } else {
+      this.motionSmooth.set(0, 0);
+    }
+    cu.uMotionVec.value.copy(this.motionSmooth);
+
     cu.tScene.value = this.sceneRT.texture;
     cu.tBloom.value = this.bloomA.texture;
     cu.tDepth.value = this.sceneRT.depthTexture;

@@ -674,6 +674,15 @@ invertCheck.addEventListener('change', () => {
   game.applySettings();
 });
 
+const motionBlurCheck = $('s-motionblur');
+if (motionBlurCheck) {
+  motionBlurCheck.checked = Boolean(profile.settings.motionBlur);
+  motionBlurCheck.addEventListener('change', () => {
+    profile.settings.motionBlur = motionBlurCheck.checked;
+    saveProfile();
+  });
+}
+
 /* ============================== END OF MATCH ============================== */
 
 function ordinal(n) {
