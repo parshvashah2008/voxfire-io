@@ -1,4 +1,5 @@
 import './index-cmkigcey.js';
+import './graphics.js';
 import { net, getInviteUrl } from './net.js';
 import { createTouchController } from './touch.js';
 
