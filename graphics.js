@@ -458,10 +458,10 @@ function applyPBRShaderFX(mat, themeCfg, { contactAO = true, rimScale = 1.0, cle
           float vfCoatFresnel = 0.04 + 0.96 * pow(clamp(1.0 - vfNoV, 0.0, 1.0), 5.0);
           float vfSparkle = 0.0;
           if (uFlake > 0.01) {
-            float fn = vfHash3(floor(vVfWorldPos * 85.0));
-            vfSparkle = step(0.92, fn) * uFlake * (0.4 + vfSpec * 3.0);
+            float fn = vfHash3(floor(vVfWorldPos * 360.0));
+            vfSparkle = step(0.955, fn) * uFlake * (0.25 + vfSpec * 2.5);
           }
-          gl_FragColor.rgb += uSunCol * (vfSpec * 0.65 + vfCoatFresnel * 0.18 + vfSparkle * 0.35) * uClearcoat;
+          gl_FragColor.rgb += uSunCol * (vfSpec * 0.55 + vfCoatFresnel * 0.16 + vfSparkle * 0.25) * uClearcoat;
         }
         #include <dithering_fragment>`,
       );
@@ -659,14 +659,20 @@ const COMPOSITE_FRAG = `
       col = texture2D(tScene, vUv).rgb;
     }
 
-    // 2. Camera-Velocity Motion Blur
-    if (length(uMotionVec) > 0.0008) {
-      vec3 mb = col;
-      for (int i = 1; i <= 4; i++) {
-        float t = float(i) * 0.25;
-        mb += texture2D(tScene, clamp(vUv - uMotionVec * t, 0.002, 0.998)).rgb;
-      }
-      col = mb / 5.0;
+    // 2. Camera-Velocity Motion Blur (8-tap directional streak, center reticle kept crisp)
+    float mbLen = length(uMotionVec);
+    if (mbLen > 0.0005) {
+      float edgeMask = smoothstep(0.06, 0.38, length(vUv - 0.5));
+      vec2 stepVec = uMotionVec * (0.45 + 0.55 * edgeMask);
+      vec3 mb = col * 0.22;
+      mb += texture2D(tScene, clamp(vUv - stepVec * 0.18, 0.002, 0.998)).rgb * 0.18;
+      mb += texture2D(tScene, clamp(vUv - stepVec * 0.36, 0.002, 0.998)).rgb * 0.15;
+      mb += texture2D(tScene, clamp(vUv - stepVec * 0.54, 0.002, 0.998)).rgb * 0.13;
+      mb += texture2D(tScene, clamp(vUv - stepVec * 0.72, 0.002, 0.998)).rgb * 0.10;
+      mb += texture2D(tScene, clamp(vUv - stepVec * 0.90, 0.002, 0.998)).rgb * 0.08;
+      mb += texture2D(tScene, clamp(vUv + stepVec * 0.20, 0.002, 0.998)).rgb * 0.08;
+      mb += texture2D(tScene, clamp(vUv + stepVec * 0.40, 0.002, 0.998)).rgb * 0.06;
+      col = mb;
     }
 
     // 3. Godrays (screen-space radial volumetric light shafts from real sun)
@@ -964,12 +970,12 @@ class GraphicsPipeline {
       m.roughnessMap = this.metalMaps.roughnessMap;
       m.metalness = Math.max(m.metalness || 0, 0.58);
       m.roughness = Math.min(m.roughness || 0.7, 0.42);
-      // Clearcoat Flake Shader on first-person firearms!
+      // Smooth Clearcoat sheen on first-person firearms (flake=0 to avoid blocky close-up pixels!)
       applyPBRShaderFX(m, this.themeCfg, {
         contactAO: false,
-        rimScale: 0.6,
-        clearcoat: 0.85,
-        flake: 0.75,
+        rimScale: 0.45,
+        clearcoat: 0.72,
+        flake: 0.0,
         cacheTag: `vm_${this.themeId}`,
       });
     });
@@ -1426,17 +1432,21 @@ class GraphicsPipeline {
       ? this.themeCfg.godrayStrength * Math.max(0, 1.0 - distFromCenter * 0.65)
       : 0.0;
 
-    // Velocity-based camera Motion Blur (respects Settings toggle)
-    const mbOn = profile?.settings?.motionBlur === true && game.state === 'playing';
-    const dYaw = this.camera.rotation.y - this.prevYaw;
+    // Velocity-based camera Motion Blur (default ON when Quality mode is active; toggleable in Settings)
+    const mbOn = profile?.settings?.motionBlur !== false && game.state === 'playing';
+    let dYaw = this.camera.rotation.y - this.prevYaw;
+    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
+    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
     const dPitch = this.camera.rotation.x - this.prevPitch;
     this.prevYaw = this.camera.rotation.y;
     this.prevPitch = this.camera.rotation.x;
     if (mbOn) {
-      const tx = Math.max(-0.024, Math.min(0.024, dYaw * 0.45));
-      const ty = Math.max(-0.018, Math.min(0.018, -dPitch * 0.45));
-      this.motionSmooth.x += (tx - this.motionSmooth.x) * 0.45;
-      this.motionSmooth.y += (ty - this.motionSmooth.y) * 0.45;
+      // Combine fast mouse/touch turn velocity + subtle sprint radial pull
+      const sprintBoost = (game.player && game.player.input && game.player.input.sprint && game.player.horizSpeed() > 5) ? 0.008 : 0;
+      const tx = Math.max(-0.048, Math.min(0.048, dYaw * 1.15));
+      const ty = Math.max(-0.036, Math.min(0.036, -dPitch * 1.15 + sprintBoost));
+      this.motionSmooth.x += (tx - this.motionSmooth.x) * 0.55;
+      this.motionSmooth.y += (ty - this.motionSmooth.y) * 0.55;
     } else {
       this.motionSmooth.set(0, 0);
     }

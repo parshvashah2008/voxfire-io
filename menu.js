@@ -677,7 +677,7 @@ invertCheck.addEventListener('change', () => {
 
 const motionBlurCheck = $('s-motionblur');
 if (motionBlurCheck) {
-  motionBlurCheck.checked = Boolean(profile.settings.motionBlur);
+  motionBlurCheck.checked = profile.settings.motionBlur !== false;
   motionBlurCheck.addEventListener('change', () => {
     profile.settings.motionBlur = motionBlurCheck.checked;
     saveProfile();

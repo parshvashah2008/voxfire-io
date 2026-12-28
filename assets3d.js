@@ -308,29 +308,31 @@ function buildSculptedWeaponModel(def, camo, scale = 1) {
     return { group: root, muzzle, spinner };
   }
 
-  // 1. Sculpted Upper & Lower Receiver (rounded barrel shroud + tapered cheeks)
-  const upper = new Mesh(new BoxGeometry(bw * 0.92, bh * 0.54, bl * 0.88), primaryMat);
+  // 1. Sleek Low-Profile Upper & Lower Receiver (never blocks ADS sightline!)
+  const upper = new Mesh(new BoxGeometry(bw * 0.88, bh * 0.56, bl * 0.9), primaryMat);
   upper.position.set(0, bh * 0.14, 0);
   root.add(upper);
 
-  const lower = new Mesh(new BoxGeometry(bw * 0.84, bh * 0.48, bl * 0.72), polymerMat);
+  const lower = new Mesh(new BoxGeometry(bw * 0.8, bh * 0.46, bl * 0.72), polymerMat);
   lower.position.set(0, -bh * 0.2, bl * 0.04);
   root.add(lower);
 
-  // Rounded top spine cylinder (removes boxy brick silhouette)
-  const spine = new Mesh(new CylinderGeometry(bw * 0.4, bw * 0.4, bl * 0.82, 16), primaryMat);
-  spine.rotation.x = Math.PI / 2;
-  spine.position.set(0, bh * 0.34, -bl * 0.02);
-  root.add(spine);
+  // Subtle side chamfer rails (keeps top profile crisp & low for ADS / red-dot clarity)
+  for (const sx of [-1, 1]) {
+    const cheek = new Mesh(new CylinderGeometry(bw * 0.14, bw * 0.14, bl * 0.84, 10), accentMat);
+    cheek.rotation.x = Math.PI / 2;
+    cheek.position.set(sx * bw * 0.42, bh * 0.22, -bl * 0.02);
+    root.add(cheek);
+  }
 
-  // 2. Picatinny Rail Teeth along top
-  const railBase = new Mesh(new BoxGeometry(bw * 0.46, 0.012, bl * 0.76), steelMat);
-  railBase.position.set(0, bh * 0.44, -bl * 0.02);
+  // 2. Low-profile Picatinny Rail Teeth along top
+  const railBase = new Mesh(new BoxGeometry(bw * 0.42, 0.008, bl * 0.74), steelMat);
+  railBase.position.set(0, bh * 0.43, -bl * 0.02);
   root.add(railBase);
-  const teeth = Math.max(4, Math.floor(bl / 0.055));
+  const teeth = Math.max(4, Math.floor(bl / 0.06));
   for (let i = 0; i < teeth; i++) {
-    const tooth = new Mesh(new BoxGeometry(bw * 0.52, 0.008, 0.014), steelMat);
-    tooth.position.set(0, bh * 0.452, bl * 0.32 - i * (bl * 0.68 / teeth));
+    const tooth = new Mesh(new BoxGeometry(bw * 0.46, 0.005, 0.012), steelMat);
+    tooth.position.set(0, bh * 0.438, bl * 0.3 - i * (bl * 0.64 / teeth));
     root.add(tooth);
   }
 
@@ -420,35 +422,61 @@ function buildSculptedWeaponModel(def, camo, scale = 1) {
     root.add(pad);
   }
 
-  // 8. Sculpted Optical Scope / Reflex Red-Dot Sight
+  // 8. Precision Optical Scope / Open Reflex Red-Dot Sight (properly aligned for ADS!)
   if (m.scope) {
-    const mount = new Mesh(new BoxGeometry(bw * 0.34, 0.022, bl * 0.2), steelMat);
-    mount.position.set(0, bh * 0.47, -bl * 0.04);
+    const mount = new Mesh(new BoxGeometry(bw * 0.24, 0.014, bl * 0.16), steelMat);
+    mount.position.set(0, bh * 0.448, -bl * 0.04);
     root.add(mount);
-    const scR = def.scope ? 0.028 : 0.026;
-    const scL = def.scope ? bl * 0.36 : bl * 0.16;
-    const tube = new Mesh(new CylinderGeometry(scR, scR * 1.06, scL, 20, 1, true), steelMat);
+    const scR = def.scope ? 0.024 : 0.026;
+    const scL = def.scope ? bl * 0.34 : 0.042;
+    const scY = bh * 0.462 + scR;
+    const opticSteel = new MeshStandardMaterial({
+      color: 0x22252a,
+      roughness: 0.32,
+      metalness: 0.82,
+      side: 2,
+    });
+    const tube = new Mesh(new CylinderGeometry(scR, scR, scL, 24, 1, true), opticSteel);
     tube.rotation.x = Math.PI / 2;
-    tube.position.set(0, bh * 0.48 + scR, -bl * 0.04);
+    tube.position.set(0, scY, -bl * 0.04);
     root.add(tube);
     for (const dz of [-scL * 0.5, scL * 0.5]) {
-      const ring = new Mesh(new TorusGeometry(scR, 0.004, 10, 20), steelMat);
-      ring.position.set(0, bh * 0.48 + scR, -bl * 0.04 + dz);
+      const ring = new Mesh(new TorusGeometry(scR, 0.0028, 10, 24), opticSteel);
+      ring.position.set(0, scY, -bl * 0.04 + dz);
       root.add(ring);
     }
-    const lens = new Mesh(new CircleGeometry(scR - 0.002, 20), new MeshBasicMaterial({
-      color: 0x55ccff,
+    const lens = new Mesh(new CircleGeometry(scR - 0.0018, 24), new MeshBasicMaterial({
+      color: 0x66ddff,
       transparent: true,
-      opacity: 0.2,
+      opacity: def.scope ? 0.12 : 0.08,
       depthWrite: false,
       side: 2,
     }));
-    lens.position.set(0, bh * 0.48 + scR, -bl * 0.04);
+    lens.position.set(0, scY, -bl * 0.04);
     root.add(lens);
     if (!def.scope) {
-      const dot = new Mesh(new SphereGeometry(0.0024, 8, 8), new MeshBasicMaterial({ color: 0xff2b38 }));
-      dot.position.set(0, bh * 0.48 + scR, -bl * 0.04 + 0.005);
+      // Crisp floating glowing red-dot reticle centered straight in the optic!
+      const dot = new Mesh(new SphereGeometry(0.0018, 10, 10), new MeshBasicMaterial({
+        color: 0xff2838,
+        depthTest: false,
+      }));
+      dot.position.set(0, scY, -bl * 0.04 + 0.002);
+      dot.renderOrder = 99;
       root.add(dot);
+    }
+  } else if (!m.blade && !m.tube) {
+    // Low-profile crisp open iron sights on guns without scopes (Hammer LMG, AK, etc.)
+    const frontZ = -bl * 0.4;
+    const frontPost = new Mesh(new BoxGeometry(0.005, 0.022, 0.006), steelMat);
+    frontPost.position.set(0, bh * 0.452, frontZ);
+    root.add(frontPost);
+    const tipDot = new Mesh(new SphereGeometry(0.0018, 8, 8), new MeshBasicMaterial({ color: 0x7dff6a }));
+    tipDot.position.set(0, bh * 0.464, frontZ);
+    root.add(tipDot);
+    for (const sx of [-1, 1]) {
+      const ear = new Mesh(new BoxGeometry(0.004, 0.018, 0.012), steelMat);
+      ear.position.set(sx * 0.012, bh * 0.45, bl * 0.3);
+      root.add(ear);
     }
   }
 
@@ -504,6 +532,22 @@ function installSculptedWeapons() {
       game.vm.gun.muzzle.add(game.vm.flash);
       game.vm.holder.add(grp);
     };
+
+    // Align ADS camera height directly through every weapon's red-dot / iron sights!
+    const origVmUpdate = game.vm.update.bind(game.vm);
+    game.vm.update = (dt, state) => {
+      origVmUpdate(dt, state);
+      if (game.vm.gun && game.vm.def && !game.vm.def.scope && state.ads > 0.01) {
+        const [, bh] = game.vm.def.model.body;
+        const targetAdsY = game.vm.def.model.scope
+          ? -(bh * 0.462 + 0.026)
+          : -(bh * 0.464);
+        const hipY = -0.2;
+        const blendedY = hipY + (targetAdsY - hipY) * state.ads;
+        game.vm.gun.group.position.y = blendedY;
+      }
+    };
+
     if (game.vm.def) {
       const camo = vf.CAMOS.find((c) => c.id === vf.profile.camo);
       game.vm.setWeapon(game.vm.def, camo);
