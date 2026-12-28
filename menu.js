@@ -1,5 +1,6 @@
 import './index-cmkigcey.js';
 import './graphics.js';
+import './assets3d.js';
 import { net, getInviteUrl } from './net.js';
 import { createTouchController } from './touch.js';
 
@@ -373,7 +374,7 @@ function renderWeaponPreview() {
   }
   const w = weaponById(profile.loadout[activeSlot]);
   const camo = CAMOS.find((c) => c.id === profile.camo);
-  const built = buildWeaponModel(w, camo, 1.55);
+  const built = vf.buildWeaponModel(w, camo, 1.55);
   if (vf.graphics && vf.graphics.metalMaps) {
     const { normalMap, roughnessMap } = vf.graphics.metalMaps;
     built.group.traverse((obj) => {
