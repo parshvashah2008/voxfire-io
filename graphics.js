@@ -87,6 +87,8 @@ const THEME_GFX = {
     contrast: 1.05,
     weather: 'haze',
     weatherColor: 0xf4f7fb,
+    fogColor: 0xc2d4e8,
+    fogDensity: 0.0095,
   },
   dust: {
     rimColor: 0xffd28a,
@@ -113,6 +115,8 @@ const THEME_GFX = {
     contrast: 1.06,
     weather: 'dust',
     weatherColor: 0xecd0a1,
+    fogColor: 0xe6c391,
+    fogDensity: 0.0115,
   },
   neon: {
     rimColor: 0xff2bd6,
@@ -139,6 +143,8 @@ const THEME_GFX = {
     contrast: 1.08,
     weather: 'rain',
     weatherColor: 0xaad8ff,
+    fogColor: 0x24143e,
+    fogDensity: 0.0145,
   },
   frost: {
     rimColor: 0xaee8ff,
@@ -165,6 +171,8 @@ const THEME_GFX = {
     contrast: 1.05,
     weather: 'snow',
     weatherColor: 0xffffff,
+    fogColor: 0xd8ecff,
+    fogDensity: 0.0125,
   },
 };
 
@@ -608,6 +616,9 @@ const COMPOSITE_FRAG = `
   uniform vec2 uSunPos;
   uniform float uGodrayStrength;
   uniform vec3 uSunColor;
+  uniform vec3 uFogColor;
+  uniform float uFogDensity;
+  uniform float uTime;
   uniform vec2 uMotionVec;
   uniform float uExposure;
   uniform float uSaturation;
@@ -675,7 +686,20 @@ const COMPOSITE_FRAG = `
       col = mb;
     }
 
-    // 3. Godrays (screen-space radial volumetric light shafts from real sun)
+    // 3. Volumetric Exponential Fog with drifting mist & forward Mie sun scattering
+    if (uFogDensity > 0.0001 && rawDepth < 0.999) {
+      float fogStart = smoothstep(10.0, 44.0, dist);
+      float drift = 0.86 + 0.14 * sin(vUv.x * 7.5 + uTime * 0.35) * cos(vUv.y * 5.0 - uTime * 0.25);
+      float expFog = 1.0 - exp(-dist * uFogDensity * drift);
+      float fogAmt = clamp(expFog * fogStart, 0.0, 0.62);
+
+      // Forward Mie sun scattering tints the volumetric fog warmly toward the sun
+      float sunNear = clamp(1.0 - length(vUv - uSunPos) * 1.15, 0.0, 1.0);
+      vec3 scatteredFog = mix(uFogColor, uSunColor, pow(sunNear, 2.5) * 0.55);
+      col = mix(col, scatteredFog, fogAmt);
+    }
+
+    // 4. Godrays (screen-space radial volumetric light shafts from real sun)
     if (uGodrayStrength > 0.001) {
       vec2 delta = (vUv - uSunPos) * (0.48 / 12.0);
       vec2 gUv = vUv;
@@ -824,6 +848,9 @@ class GraphicsPipeline {
         uSunPos: { value: new Vector2(0.5, 0.5) },
         uGodrayStrength: { value: 0.0 },
         uSunColor: { value: new Color(0xfff0d4) },
+        uFogColor: { value: new Color(0xc2d4e8) },
+        uFogDensity: { value: 0.0095 },
+        uTime: { value: 0 },
         uMotionVec: { value: new Vector2(0, 0) },
         uExposure: { value: 1.08 },
         uSaturation: { value: 1.08 },
@@ -1234,6 +1261,8 @@ class GraphicsPipeline {
     this.extractMat.uniforms.uThreshold.value = tCfg.bloomThreshold;
     this.compositeMat.uniforms.uBloomStrength.value = tCfg.bloomStrength;
     this.compositeMat.uniforms.uSunColor.value.setHex(tCfg.sunColor);
+    this.compositeMat.uniforms.uFogColor.value.setHex(tCfg.fogColor);
+    this.compositeMat.uniforms.uFogDensity.value = tCfg.fogDensity;
     this.compositeMat.uniforms.uExposure.value = tCfg.exposure;
     this.compositeMat.uniforms.uSaturation.value = tCfg.saturation;
     this.compositeMat.uniforms.uContrast.value = tCfg.contrast;
@@ -1457,6 +1486,10 @@ class GraphicsPipeline {
     cu.tDepth.value = this.sceneRT.depthTexture;
     cu.uNear.value = this.camera.near;
     cu.uFar.value = this.camera.far;
+    cu.uTime.value = timeSec;
+    // Pull volumetric fog back when zoomed in / scoping so long-range shots stay clear
+    const adsFogScale = game.adsT > 0.25 ? (1.0 - game.adsT * 0.6) : 1.0;
+    cu.uFogDensity.value = this.themeCfg.fogDensity * adsFogScale;
 
     if (game.state === 'menu' || game.state === 'ended') {
       cu.uDofFocus.value = 42.0;

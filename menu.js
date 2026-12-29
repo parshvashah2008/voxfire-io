@@ -1,6 +1,7 @@
 import './index-cmkigcey.js';
 import './graphics.js';
 import './assets3d.js';
+import './physics.js';
 import { net, getInviteUrl } from './net.js';
 import { createTouchController } from './touch.js';
 
