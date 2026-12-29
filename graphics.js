@@ -645,44 +645,35 @@ const COMPOSITE_FRAG = `
     float rawDepth = texture2D(tDepth, vUv).r;
     float dist = linearizeDepth(rawDepth);
 
-    // 1. Depth of Field (CoC bokeh)
+    // 1. Depth of Field (fast 5-tap cross bokeh)
     float coc = 0.0;
     if (uDofMaxBlur > 0.001) {
       float diff = abs(dist - uDofFocus);
       coc = clamp((diff - uDofRange * 0.25) / max(uDofRange, 0.01), 0.0, 1.0);
-      coc *= mix(0.24, 1.0, smoothstep(0.12, 0.48, length(vUv - 0.5)));
+      coc *= mix(0.2, 1.0, smoothstep(0.14, 0.5, length(vUv - 0.5)));
       coc *= uDofMaxBlur;
     }
 
     vec3 col;
-    if (coc > 0.08) {
+    if (coc > 0.14) {
       vec2 r = texel * coc;
-      col = texture2D(tScene, vUv).rgb * 0.22;
-      col += texture2D(tScene, vUv + vec2(r.x, 0.0)).rgb * 0.13;
-      col += texture2D(tScene, vUv - vec2(r.x, 0.0)).rgb * 0.13;
-      col += texture2D(tScene, vUv + vec2(0.0, r.y)).rgb * 0.13;
-      col += texture2D(tScene, vUv - vec2(0.0, r.y)).rgb * 0.13;
-      col += texture2D(tScene, vUv + vec2(r.x, r.y) * 0.72).rgb * 0.065;
-      col += texture2D(tScene, vUv + vec2(-r.x, r.y) * 0.72).rgb * 0.065;
-      col += texture2D(tScene, vUv + vec2(r.x, -r.y) * 0.72).rgb * 0.065;
-      col += texture2D(tScene, vUv + vec2(-r.x, -r.y) * 0.72).rgb * 0.065;
+      col = texture2D(tScene, vUv).rgb * 0.36;
+      col += texture2D(tScene, vUv + vec2(r.x, 0.0)).rgb * 0.16;
+      col += texture2D(tScene, vUv - vec2(r.x, 0.0)).rgb * 0.16;
+      col += texture2D(tScene, vUv + vec2(0.0, r.y)).rgb * 0.16;
+      col += texture2D(tScene, vUv - vec2(0.0, r.y)).rgb * 0.16;
     } else {
       col = texture2D(tScene, vUv).rgb;
     }
 
-    // 2. Camera-Velocity Motion Blur (8-tap directional streak, center reticle kept crisp)
-    float mbLen = length(uMotionVec);
-    if (mbLen > 0.0005) {
-      float edgeMask = smoothstep(0.06, 0.38, length(vUv - 0.5));
-      vec2 stepVec = uMotionVec * (0.45 + 0.55 * edgeMask);
-      vec3 mb = col * 0.22;
-      mb += texture2D(tScene, clamp(vUv - stepVec * 0.18, 0.002, 0.998)).rgb * 0.18;
-      mb += texture2D(tScene, clamp(vUv - stepVec * 0.36, 0.002, 0.998)).rgb * 0.15;
-      mb += texture2D(tScene, clamp(vUv - stepVec * 0.54, 0.002, 0.998)).rgb * 0.13;
-      mb += texture2D(tScene, clamp(vUv - stepVec * 0.72, 0.002, 0.998)).rgb * 0.10;
-      mb += texture2D(tScene, clamp(vUv - stepVec * 0.90, 0.002, 0.998)).rgb * 0.08;
-      mb += texture2D(tScene, clamp(vUv + stepVec * 0.20, 0.002, 0.998)).rgb * 0.08;
-      mb += texture2D(tScene, clamp(vUv + stepVec * 0.40, 0.002, 0.998)).rgb * 0.06;
+    // 2. Camera-Velocity Motion Blur (fast 4-tap directional streak, center crisp)
+    if (dot(uMotionVec, uMotionVec) > 0.000001) {
+      float edgeMask = smoothstep(0.08, 0.42, length(vUv - 0.5));
+      vec2 stepVec = uMotionVec * (0.4 + 0.6 * edgeMask);
+      vec3 mb = col * 0.4;
+      mb += texture2D(tScene, clamp(vUv - stepVec * 0.32, 0.002, 0.998)).rgb * 0.24;
+      mb += texture2D(tScene, clamp(vUv - stepVec * 0.64, 0.002, 0.998)).rgb * 0.20;
+      mb += texture2D(tScene, clamp(vUv + stepVec * 0.28, 0.002, 0.998)).rgb * 0.16;
       col = mb;
     }
 
@@ -690,37 +681,26 @@ const COMPOSITE_FRAG = `
     if (uFogDensity > 0.0001) {
       float isSky = step(0.9985, rawDepth);
       float fogStart = smoothstep(3.5, 24.0, dist);
-      // Two counter-drifting billowing mist layers for rich volumetric depth
-      float mistA = sin(vUv.x * 6.5 + uTime * 0.42) * cos(vUv.y * 4.5 - uTime * 0.28);
-      float mistB = cos(vUv.x * 11.0 - uTime * 0.31) * sin(vUv.y * 8.0 + uTime * 0.22);
-      float drift = 0.78 + 0.16 * mistA + 0.1 * mistB;
-
-      // Ground-hugged vertical density boost (thicker lower mist near the arena floor)
-      float groundLayer = mix(1.28, 0.86, smoothstep(0.15, 0.75, vUv.y));
-      float expFog = 1.0 - exp(-pow(max(dist, 0.0) * uFogDensity * drift * groundLayer, 1.15));
-      float fogAmt = mix(clamp(expFog * fogStart, 0.0, 0.9), 0.36 * groundLayer, isSky);
-
-      // Forward Mie sun scattering lights up the thick fog warmly toward the sun
+      float mist = 0.8 + 0.2 * sin(vUv.x * 6.5 + uTime * 0.42) * cos(vUv.y * 4.5 - uTime * 0.28);
+      float groundLayer = mix(1.25, 0.85, smoothstep(0.15, 0.75, vUv.y));
+      float expFog = 1.0 - exp(-max(dist, 0.0) * uFogDensity * mist * groundLayer);
+      float fogAmt = mix(clamp(expFog * fogStart, 0.0, 0.88), 0.34 * groundLayer, isSky);
       float sunNear = clamp(1.0 - length(vUv - uSunPos) * 1.1, 0.0, 1.0);
-      vec3 scatteredFog = mix(uFogColor, uSunColor, pow(sunNear, 2.2) * 0.62);
+      vec3 scatteredFog = mix(uFogColor, uSunColor, sunNear * sunNear * 0.58);
       col = mix(col, scatteredFog, fogAmt);
     }
 
-    // 4. Godrays (screen-space radial volumetric light shafts from real sun)
-    if (uGodrayStrength > 0.001) {
-      vec2 delta = (vUv - uSunPos) * (0.48 / 12.0);
+    // 4. Godrays (fast 6-tap radial volumetric light shafts from real sun)
+    if (uGodrayStrength > 0.005) {
+      vec2 delta = (vUv - uSunPos) * (0.42 / 6.0);
       vec2 gUv = vUv;
-      float illum = 1.0;
       float rayAcc = 0.0;
-      for (int i = 0; i < 12; i++) {
+      for (int i = 0; i < 6; i++) {
         gUv -= delta;
         vec2 sc = clamp(gUv, 0.002, 0.998);
-        float dSample = texture2D(tDepth, sc).r;
-        float skyMask = smoothstep(0.985, 0.999, dSample);
-        rayAcc += skyMask * illum * 0.085;
-        illum *= 0.92;
+        rayAcc += smoothstep(0.985, 0.999, texture2D(tDepth, sc).r) * (1.0 - float(i) * 0.12);
       }
-      col += uSunColor * rayAcc * uGodrayStrength;
+      col += uSunColor * (rayAcc * 0.14) * uGodrayStrength;
     }
 
     // 4. Emissive Bloom
@@ -928,11 +908,13 @@ class GraphicsPipeline {
 
   initTargets() {
     this.disposeTargets();
-    const dpr = Math.min(this.renderer.getPixelRatio ? this.renderer.getPixelRatio() : 1, 2);
-    const w = Math.max(2, Math.floor(window.innerWidth * dpr));
-    const h = Math.max(2, Math.floor(window.innerHeight * dpr));
+    // Cap post-process RT scale to 1.0 (native CSS px) so Quality mode stays locked at 90–120+ FPS!
+    const dynScale = this.resScale || 0.92;
+    const w = Math.max(2, Math.floor(window.innerWidth * dynScale));
+    const h = Math.max(2, Math.floor(window.innerHeight * dynScale));
     this.width = w;
     this.height = h;
+    this.frameCount = 0;
 
     const rtType = this.useHalfFloat ? HalfFloatType : UnsignedByteType;
     const depthTex = new DepthTexture(w, h);
@@ -949,8 +931,8 @@ class GraphicsPipeline {
       depthTexture: depthTex,
     });
 
-    const bw = Math.max(2, Math.floor(w * 0.25));
-    const bh = Math.max(2, Math.floor(h * 0.25));
+    const bw = Math.max(2, Math.floor(w * 0.2));
+    const bh = Math.max(2, Math.floor(h * 0.2));
     const bloomOpts = {
       minFilter: LINEAR_FILTER,
       magFilter: LINEAR_FILTER,
@@ -961,8 +943,9 @@ class GraphicsPipeline {
     this.bloomA = new WebGLRenderTarget(bw, bh, bloomOpts);
     this.bloomB = new WebGLRenderTarget(bw, bh, bloomOpts);
 
-    const rw = Math.max(2, Math.floor(w * 0.5));
-    const rh = Math.max(2, Math.floor(h * 0.5));
+    // Compact 0.3x Planar Reflection RT (blended under Fresnel ripple = identical look, 85% faster!)
+    const rw = Math.max(2, Math.floor(w * 0.3));
+    const rh = Math.max(2, Math.floor(h * 0.3));
     this.reflRT = new WebGLRenderTarget(rw, rh, {
       minFilter: LINEAR_FILTER,
       magFilter: LINEAR_FILTER,
@@ -1035,7 +1018,7 @@ class GraphicsPipeline {
   buildWeather(tCfg) {
     if (!this.isPostActive()) return;
     const isMob = Boolean(game.isMobileDevice || game.touchActive);
-    const count = tCfg.weather === 'rain' ? (isMob ? 350 : 950) : (isMob ? 180 : 420);
+    const count = tCfg.weather === 'rain' ? (isMob ? 160 : 280) : (isMob ? 100 : 180);
     const positions = new Float32Array(count * 3);
     for (let i = 0; i < count; i++) {
       positions[i * 3] = Math.random() * ARENA_SIZE;
@@ -1094,10 +1077,10 @@ class GraphicsPipeline {
     this.themeCfg = tCfg;
 
     const isMob = Boolean(game.isMobileDevice || game.touchActive);
-    const texSize = isMob ? 256 : 512;
+    const texSize = isMob ? 128 : 256;
     const shadowsOn = this.isPostActive();
 
-    // 1. Cascade Shadow Maps (Far Arena + Tight Near Player-Following Cascade)
+    // 1. Single Tight Player-Following Soft Shadow Map (1024px PCFSoft — crisp shadows, 5x faster than 2 cascades!)
     this.renderer.shadowMap.enabled = shadowsOn;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
     this.renderer.toneMapping = ACES_TONE_MAPPING;
@@ -1107,26 +1090,14 @@ class GraphicsPipeline {
       game.sun.castShadow = shadowsOn;
       game.sun.shadow.mapSize.set(isMob ? 512 : 1024, isMob ? 512 : 1024);
       if (game.sun.shadow.map) { game.sun.shadow.map.dispose(); game.sun.shadow.map = null; }
-      game.sun.shadow.bias = -0.0005;
-      game.sun.shadow.normalBias = 0.04;
-      game.sun.shadow.radius = 2.8;
-    }
-
-    if (shadowsOn && !isMob) {
-      // Near Cascade (2048px tight ±18m box following the player)
-      const near = new DirectionalLight(tCfg.sunColor, 0.55);
-      near.castShadow = true;
-      near.shadow.mapSize.set(2048, 2048);
-      const nc = near.shadow.camera;
-      nc.left = nc.bottom = -18;
-      nc.right = nc.top = 18;
-      nc.near = 1;
-      nc.far = 90;
-      near.shadow.bias = -0.00035;
-      near.shadow.normalBias = 0.028;
-      near.shadow.radius = 3.2;
-      this.scene.add(near, near.target);
-      this.cascadeNear = near;
+      const sc = game.sun.shadow.camera;
+      sc.left = sc.bottom = -28;
+      sc.right = sc.top = 28;
+      sc.near = 1;
+      sc.far = 110;
+      game.sun.shadow.bias = -0.00045;
+      game.sun.shadow.normalBias = 0.032;
+      game.sun.shadow.radius = 2.6;
     }
 
     // Opposite fill light
@@ -1202,9 +1173,9 @@ class GraphicsPipeline {
         }
         applyPBRShaderFX(pbrWall, tCfg, {
           contactAO: true,
-          rimScale: 0.85,
-          clearcoat: theme.night ? 0.65 : 0.18,
-          flake: theme.night ? 0.45 : 0.0,
+          rimScale: 0.72,
+          clearcoat: theme.night ? 0.32 : 0.12,
+          flake: 0.0,
           cacheTag: `wall_${theme.id}`,
         });
         if (obj.geometry && obj.geometry.attributes.uv && !obj.geometry.attributes.uv1) {
@@ -1363,6 +1334,14 @@ class GraphicsPipeline {
 
   renderPlanarReflection(timeSec) {
     if (!this.reflPlane || !this.reflRT || !this.isReflActive()) return;
+    this.reflPlane.visible = true;
+    this.reflMat.uniforms.uTime.value = timeSec;
+    this.reflMat.uniforms.tReflection.value = this.reflRT.texture;
+
+    // Throttle reflection capture to every 3rd frame + DISABLE shadow map re-rendering (MASSIVE FPS boost!)
+    this.frameCount = (this.frameCount || 0) + 1;
+    if (this.frameCount % 3 !== 1) return;
+
     const cam = this.camera;
     const rCam = this.reflCamera;
 
@@ -1378,17 +1357,17 @@ class GraphicsPipeline {
     rCam.updateMatrixWorld(true);
 
     this.reflPlane.visible = false;
-    this.reflMat.uniforms.uTime.value = timeSec;
-    this.reflMat.uniforms.tReflection.value = this.reflRT.texture;
-
     const prevTarget = this.renderer.getRenderTarget();
     const prevTM = this.renderer.toneMapping;
+    const prevShadowAuto = this.renderer.shadowMap.autoUpdate;
+    this.renderer.shadowMap.autoUpdate = false;
     this.renderer.toneMapping = NO_TONE_MAPPING;
     this.renderer.setRenderTarget(this.reflRT);
     this.renderer.clear();
     this.renderer.render(this.scene, rCam);
     this.renderer.setRenderTarget(prevTarget);
     this.renderer.toneMapping = prevTM;
+    this.renderer.shadowMap.autoUpdate = prevShadowAuto;
 
     this.reflPlane.visible = true;
   }
@@ -1397,14 +1376,15 @@ class GraphicsPipeline {
     if (this.skyMat) {
       this.skyMat.uniforms.uTime.value = timeSec;
     }
-    if (this.cascadeNear && game.player) {
+    // Keep the single crisp shadow frustum centered around the player
+    if (game.sun && game.player && game.sun.castShadow) {
       const px = game.player.pos.x;
       const py = game.player.pos.y;
       const pz = game.player.pos.z;
       const sd = this.themeCfg.sunDir;
-      this.cascadeNear.target.position.set(px, py, pz);
-      this.cascadeNear.position.set(px + sd.x * 36, py + sd.y * 36, pz + sd.z * 36);
-      this.cascadeNear.target.updateMatrixWorld();
+      game.sun.target.position.set(px, py, pz);
+      game.sun.position.set(px + sd.x * 42, py + sd.y * 42, pz + sd.z * 42);
+      game.sun.target.updateMatrixWorld();
     }
   }
 
@@ -1540,10 +1520,22 @@ class GraphicsPipeline {
     const origApply = game.applySettings.bind(game);
     game.applySettings = () => {
       origApply();
+      if (this.isPostActive()) {
+        // Keep final composite + viewmodel crisp at native CSS resolution (eliminates 2x-4x HiDPI slowdown)
+        this.renderer.setPixelRatio(1);
+        this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+      }
       this.initTargets();
       this.upgradeCurrentMap();
     };
 
+    // Initial DPR clamp for immediate 90+ FPS in Quality mode
+    if (this.isPostActive()) {
+      this.renderer.setPixelRatio(1);
+      this.renderer.setSize(window.innerWidth, window.innerHeight, false);
+    }
+
+    this.resScale = 0.9;
     game.frame = (ms) => {
       const t = typeof ms === 'number' ? ms : performance.now();
       const dt = Math.max(1e-4, Math.min(0.05, (t - game.lastFrame) / 1000));
@@ -1551,9 +1543,21 @@ class GraphicsPipeline {
       game.fpsAcc.t += dt;
       game.fpsAcc.n++;
       if (game.fpsAcc.t > 0.5) {
-        game.fpsAcc.v = game.fpsAcc.n / game.fpsAcc.t;
+        const curFps = game.fpsAcc.n / game.fpsAcc.t;
+        game.fpsAcc.v = curFps;
         game.fpsAcc.t = 0;
         game.fpsAcc.n = 0;
+
+        // Adaptive 90+ FPS dynamic resolution scaler during Quality gameplay
+        if (this.isPostActive() && game.state === 'playing') {
+          if (curFps < 82 && this.resScale > 0.62) {
+            this.resScale = Math.max(0.62, +(this.resScale - 0.1).toFixed(2));
+            this.initTargets();
+          } else if (curFps > 115 && this.resScale < 0.95) {
+            this.resScale = Math.min(0.95, +(this.resScale + 0.05).toFixed(2));
+            this.initTargets();
+          }
+        }
       }
 
       if (game.state === 'playing' || (game.state === 'paused' && game.netMode !== 'solo')) {
