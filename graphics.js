@@ -88,7 +88,7 @@ const THEME_GFX = {
     weather: 'haze',
     weatherColor: 0xf4f7fb,
     fogColor: 0xc2d4e8,
-    fogDensity: 0.0095,
+    fogDensity: 0.038,
   },
   dust: {
     rimColor: 0xffd28a,
@@ -116,7 +116,7 @@ const THEME_GFX = {
     weather: 'dust',
     weatherColor: 0xecd0a1,
     fogColor: 0xe6c391,
-    fogDensity: 0.0115,
+    fogDensity: 0.044,
   },
   neon: {
     rimColor: 0xff2bd6,
@@ -144,7 +144,7 @@ const THEME_GFX = {
     weather: 'rain',
     weatherColor: 0xaad8ff,
     fogColor: 0x24143e,
-    fogDensity: 0.0145,
+    fogDensity: 0.052,
   },
   frost: {
     rimColor: 0xaee8ff,
@@ -172,7 +172,7 @@ const THEME_GFX = {
     weather: 'snow',
     weatherColor: 0xffffff,
     fogColor: 0xd8ecff,
-    fogDensity: 0.0125,
+    fogDensity: 0.048,
   },
 };
 
@@ -686,16 +686,23 @@ const COMPOSITE_FRAG = `
       col = mb;
     }
 
-    // 3. Volumetric Exponential Fog with drifting mist & forward Mie sun scattering
-    if (uFogDensity > 0.0001 && rawDepth < 0.999) {
-      float fogStart = smoothstep(10.0, 44.0, dist);
-      float drift = 0.86 + 0.14 * sin(vUv.x * 7.5 + uTime * 0.35) * cos(vUv.y * 5.0 - uTime * 0.25);
-      float expFog = 1.0 - exp(-dist * uFogDensity * drift);
-      float fogAmt = clamp(expFog * fogStart, 0.0, 0.62);
+    // 3. Highly Dense Volumetric Exponential Fog with billowing mist layers & Mie sun scattering
+    if (uFogDensity > 0.0001) {
+      float isSky = step(0.9985, rawDepth);
+      float fogStart = smoothstep(3.5, 24.0, dist);
+      // Two counter-drifting billowing mist layers for rich volumetric depth
+      float mistA = sin(vUv.x * 6.5 + uTime * 0.42) * cos(vUv.y * 4.5 - uTime * 0.28);
+      float mistB = cos(vUv.x * 11.0 - uTime * 0.31) * sin(vUv.y * 8.0 + uTime * 0.22);
+      float drift = 0.78 + 0.16 * mistA + 0.1 * mistB;
 
-      // Forward Mie sun scattering tints the volumetric fog warmly toward the sun
-      float sunNear = clamp(1.0 - length(vUv - uSunPos) * 1.15, 0.0, 1.0);
-      vec3 scatteredFog = mix(uFogColor, uSunColor, pow(sunNear, 2.5) * 0.55);
+      // Ground-hugged vertical density boost (thicker lower mist near the arena floor)
+      float groundLayer = mix(1.28, 0.86, smoothstep(0.15, 0.75, vUv.y));
+      float expFog = 1.0 - exp(-pow(max(dist, 0.0) * uFogDensity * drift * groundLayer, 1.15));
+      float fogAmt = mix(clamp(expFog * fogStart, 0.0, 0.9), 0.36 * groundLayer, isSky);
+
+      // Forward Mie sun scattering lights up the thick fog warmly toward the sun
+      float sunNear = clamp(1.0 - length(vUv - uSunPos) * 1.1, 0.0, 1.0);
+      vec3 scatteredFog = mix(uFogColor, uSunColor, pow(sunNear, 2.2) * 0.62);
       col = mix(col, scatteredFog, fogAmt);
     }
 
