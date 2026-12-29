@@ -43,13 +43,14 @@ const ICE_CONFIG = {
     { urls: 'stun:stun3.l.google.com:19302' },
     { urls: 'stun:stun4.l.google.com:19302' },
     { urls: 'stun:stun.cloudflare.com:3478' },
+    { urls: 'stun:stun.relay.metered.ca:80' },
     { urls: 'stun:global.stun.twilio.com:3478' },
-    { urls: 'stun:openrelay.metered.ca:80' },
     {
       urls: [
         'turn:openrelay.metered.ca:80',
         'turn:openrelay.metered.ca:443',
         'turn:openrelay.metered.ca:443?transport=tcp',
+        'turns:openrelay.metered.ca:443?transport=tcp',
       ],
       username: 'openrelayproject',
       credential: 'openrelayproject',
@@ -130,8 +131,14 @@ class RoomNet {
     this.snapAcc = 0;
     this.clientAcc = 0;
     this.bgTimer = null;
+    this.joinRetryTimer = null;
     this.clientProjectiles = [];
     this.listeners = new Set();
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.peer && !this.peer.destroyed && this.peer.disconnected) {
+        try { this.peer.reconnect(); } catch {}
+      }
+    });
   }
 
   onChange(fn) {
@@ -172,6 +179,10 @@ class RoomNet {
     if (this.bgTimer) {
       clearInterval(this.bgTimer);
       this.bgTimer = null;
+    }
+    if (this.joinRetryTimer) {
+      clearInterval(this.joinRetryTimer);
+      this.joinRetryTimer = null;
     }
     this.cleanupClientProjectiles();
     for (const rec of this.peers.values()) {
@@ -319,7 +330,7 @@ class RoomNet {
 
     peer.on('open', () => {
       if (this.peer !== peer) return;
-      const conn = peer.connect(PEER_PREFIX + targetCode);
+      const conn = peer.connect(PEER_PREFIX + targetCode, { serialization: 'json' });
       this.hostConn = conn;
 
       fallbackTimer = setTimeout(() => {
@@ -515,7 +526,7 @@ class RoomNet {
       const char = this.createRemoteChar(rec);
       game.chars.push(char);
       game.spawn(char);
-      this.broadcast({ t: 'joinLive', char: this.serializeInitChar(char) }, conn.peer);
+      // Send full start snapshot BEFORE notifying other peers so late joiner has complete state
       conn.send({
         t: 'start',
         cfg: this.serializeCfg(),
@@ -523,9 +534,15 @@ class RoomNet {
         teamScore: game.teamScore,
         chars: game.chars.map((c) => this.serializeInitChar(c)),
       });
+      this.broadcast({ t: 'joinLive', char: this.serializeInitChar(char) }, conn.peer);
     }
 
     this.broadcastLobby(conn.peer);
+    setTimeout(() => {
+      if (this.role === 'host' && this.peers.has(conn.peer)) {
+        this.broadcastLobby();
+      }
+    }, 250);
   }
 
   createRemoteChar(rec) {
@@ -982,7 +999,7 @@ class RoomNet {
 
   /* ============================== CLIENT ============================== */
 
-  joinRoom(rawInput) {
+  joinRoom(rawInput, retryCount = 0) {
     if (!window.Peer) {
       this.setStatus('', 'Multiplayer library failed to load. Check internet connection.');
       return;
@@ -998,43 +1015,76 @@ class RoomNet {
     this.roomCode = code;
     cfg.bots = 0; // Strictly 0 bots in multiplayer!
     game.netMode = 'client';
-    this.setStatus(`Connecting to room ${code}...`);
+    this.setStatus(retryCount > 0 ? `Retrying connection to room ${code}...` : `Connecting to room ${code}...`);
 
     const peer = new window.Peer({ debug: 1, config: ICE_CONFIG });
     this.peer = peer;
+    let welcomed = false;
 
     peer.on('open', () => {
       if (this.peer !== peer) return;
-      this.setStatus(`Found host for room ${code} — establishing direct connection...`);
-      const conn = peer.connect(PEER_PREFIX + code);
+      this.setStatus(`Found signaling server — connecting to room ${code}...`);
+      const conn = peer.connect(PEER_PREFIX + code, { serialization: 'json' });
       this.hostConn = conn;
 
+      const sendJoinPacket = () => {
+        if (this.peer !== peer || welcomed || !conn.open) return;
+        try {
+          conn.send({
+            t: 'join',
+            name: profile.name,
+            loadout: { ...profile.loadout },
+            camo: profile.camo,
+          });
+        } catch {}
+      };
+
       const timeout = setTimeout(() => {
-        if (this.peer === peer && !conn.open) {
-          this.leaveRoom(true);
-          this.setStatus('', `Could not reach room ${code}. Check the code or host status.`);
+        if (this.peer === peer && !welcomed) {
+          if (retryCount < 1) {
+            this.joinRoom(code, retryCount + 1);
+          } else {
+            this.leaveRoom(true);
+            this.setStatus('', `Could not reach room ${code}. Ask your friend to keep the tab open & check the code.`);
+          }
         }
-      }, 25000);
+      }, 22000);
 
       conn.on('open', () => {
-        clearTimeout(timeout);
         if (this.peer !== peer) return;
-        this.setStatus(`Joined room ${code} — syncing...`);
-        conn.send({
-          t: 'join',
-          name: profile.name,
-          loadout: { ...profile.loadout },
-          camo: profile.camo,
-        });
+        this.setStatus(`Connected to room ${code} — syncing lobby...`);
+        sendJoinPacket();
+        // Retry 'join' handshake every 1.2s until host sends 'welcome'
+        if (this.joinRetryTimer) clearInterval(this.joinRetryTimer);
+        this.joinRetryTimer = setInterval(() => {
+          if (this.peer !== peer || welcomed) {
+            clearInterval(this.joinRetryTimer);
+            this.joinRetryTimer = null;
+            return;
+          }
+          sendJoinPacket();
+        }, 1200);
       });
 
       conn.on('data', (msg) => {
         if (this.peer !== peer || !msg || typeof msg !== 'object') return;
+        if (msg.t === 'welcome' || msg.t === 'start') {
+          welcomed = true;
+          clearTimeout(timeout);
+          if (this.joinRetryTimer) {
+            clearInterval(this.joinRetryTimer);
+            this.joinRetryTimer = null;
+          }
+        }
         this.handleHostMessage(msg);
       });
 
       conn.on('close', () => {
         clearTimeout(timeout);
+        if (this.joinRetryTimer) {
+          clearInterval(this.joinRetryTimer);
+          this.joinRetryTimer = null;
+        }
         if (this.peer !== peer) return;
         this.leaveRoom(true);
         this.setStatus('', 'Disconnected: Host closed the room.');
@@ -1042,7 +1092,15 @@ class RoomNet {
 
       conn.on('error', () => {
         clearTimeout(timeout);
+        if (this.joinRetryTimer) {
+          clearInterval(this.joinRetryTimer);
+          this.joinRetryTimer = null;
+        }
         if (this.peer !== peer) return;
+        if (!welcomed && retryCount < 1) {
+          this.joinRoom(code, retryCount + 1);
+          return;
+        }
         this.leaveRoom(true);
         this.setStatus('', `Connection error joining room ${code}.`);
       });
@@ -1051,8 +1109,14 @@ class RoomNet {
     peer.on('error', (err) => {
       if (this.peer !== peer) return;
       if (err.type === 'peer-unavailable') {
+        if (!welcomed && retryCount < 1) {
+          setTimeout(() => {
+            if (this.peer === peer && !welcomed) this.joinRoom(code, retryCount + 1);
+          }, 1200);
+          return;
+        }
         this.leaveRoom(true);
-        this.setStatus('', `Room ${code} not found. Ask your friend to Host first.`);
+        this.setStatus('', `Room ${code} not found. Ask your friend to Host first and share the new code.`);
         return;
       }
       this.leaveRoom(true);
@@ -1267,9 +1331,10 @@ class RoomNet {
         : game.cfg.mode === 'tdm'
           ? 'TEAM DEATHMATCH'
           : 'GUN GAME';
+    const baseSub = game.cfg.mode === 'gungame' ? 'Every kill upgrades your weapon' : `First to ${game.cfg.scoreLimit} kills`;
     game.hud.announce(
       modeTitle,
-      game.cfg.mode === 'gungame' ? 'Every kill upgrades your weapon' : `First to ${game.cfg.scoreLimit} kills`,
+      game.touchActive ? baseSub : `${baseSub} · Click anywhere to aim`,
     );
     game.lockPointer();
     this.emit();
