@@ -873,10 +873,8 @@ class GraphicsPipeline {
   }
 
   isReflActive() {
-    if (!this.isPostActive()) return false;
-    const isMob = Boolean(game.isMobileDevice || game.touchActive);
-    if (isMob) return false;
-    return this.themeCfg.reflStrength > 0.05;
+    // Ground planar reflections disabled by request — crisp matte floor with real-time shadows only
+    return false;
   }
 
   disposeTargets() {
@@ -1145,22 +1143,22 @@ class GraphicsPipeline {
         const pbrWall = new MeshStandardMaterial({
           map: wallSet.map,
           normalMap: wallSet.normalMap,
-          normalScale: new Vector2(tCfg.normalScale, tCfg.normalScale),
+          normalScale: new Vector2(0.42, 0.42),
           roughnessMap: wallSet.roughnessMap,
-          roughness: tCfg.wallRoughness,
-          metalness: theme.night ? 0.36 : 0.1,
+          roughness: theme.night ? 0.65 : 0.88,
+          metalness: theme.night ? 0.14 : 0.04,
           aoMap: wallSet.aoMap,
-          aoMapIntensity: 0.78,
+          aoMapIntensity: 0.65,
         });
         if (theme.night) {
           pbrWall.emissiveMap = wallSet.map;
           pbrWall.emissive = new Color(theme.accent).lerp(new Color(0xffffff), 0.35);
-          pbrWall.emissiveIntensity = 0.72;
+          pbrWall.emissiveIntensity = 0.68;
         }
         applyPBRShaderFX(pbrWall, tCfg, {
           contactAO: true,
-          rimScale: 0.72,
-          clearcoat: theme.night ? 0.32 : 0.12,
+          rimScale: 0.55,
+          clearcoat: 0.0,
           flake: 0.0,
           cacheTag: `wall_${theme.id}`,
         });
@@ -1173,20 +1171,20 @@ class GraphicsPipeline {
       } else if (obj.geometry && obj.geometry.type === 'PlaneGeometry') {
         const params = obj.geometry.parameters || {};
         if (params.width === ARENA_SIZE && params.height === ARENA_SIZE) {
+          // Clean matte shadow-receiving ground (zero mirror reflection, zero shiny sparkle dots!)
           const pbrFloor = new MeshStandardMaterial({
             map: floorSet.map,
             normalMap: floorSet.normalMap,
-            normalScale: new Vector2(tCfg.normalScale * 0.9, tCfg.normalScale * 0.9),
-            roughnessMap: floorSet.roughnessMap,
-            roughness: tCfg.floorRoughness,
-            metalness: theme.night ? 0.46 : 0.14,
+            normalScale: new Vector2(0.22, 0.22),
+            roughness: 0.96,
+            metalness: 0.0,
             aoMap: floorSet.aoMap,
-            aoMapIntensity: 0.62,
+            aoMapIntensity: 0.35,
           });
           if (theme.night) {
             pbrFloor.emissiveMap = floorSet.map;
             pbrFloor.emissive = new Color(theme.accent);
-            pbrFloor.emissiveIntensity = 0.22;
+            pbrFloor.emissiveIntensity = 0.14;
           }
           if (!obj.geometry.attributes.uv1) {
             obj.geometry.setAttribute('uv1', obj.geometry.attributes.uv);
@@ -1313,7 +1311,10 @@ class GraphicsPipeline {
         });
       }
       ch.model.root.traverse((g) => {
-        if (g.isMesh) g.castShadow = true;
+        if (g.isMesh) {
+          g.castShadow = true;
+          g.receiveShadow = true;
+        }
       });
     }
   }
