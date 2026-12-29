@@ -694,16 +694,25 @@ function ordinal(n) {
 
 function renderEndBoard(rows, teams, mode = 'tdm') {
   const head = '<tr><th>#</th><th>Player</th><th>K</th><th>D</th><th>A</th><th>Score</th></tr>';
-  const makeRows = (list) => list.map((l, idx) => `
-    <tr class="${l.isPlayer ? 'me' : ''}">
-      <td>${idx + 1}</td>
+  const medalFor = (rank) => (
+    rank === 1 ? '<span class="rank-medal gold">1</span>'
+      : rank === 2 ? '<span class="rank-medal silver">2</span>'
+        : rank === 3 ? '<span class="rank-medal bronze">3</span>'
+          : `<span class="rank-num">${rank}</span>`
+  );
+  const makeRows = (list) => list.map((l, idx) => {
+    const rank = idx + 1;
+    const rankCls = rank <= 3 ? `podium podium-${rank}` : '';
+    return `
+    <tr class="${l.isPlayer ? 'me' : ''} ${rankCls}" style="--row-i:${idx}">
+      <td>${medalFor(rank)}</td>
       <td>${esc(l.name)}${l.extra ? ` <small>${esc(l.extra)}</small>` : ''}</td>
       <td>${l.kills}</td>
       <td>${l.deaths}</td>
       <td>${l.assists}</td>
-      <td>${l.score}</td>
-    </tr>
-  `).join('');
+      <td class="score-col">${l.score}</td>
+    </tr>`;
+  }).join('');
 
   const host = $('end-board');
   if (teams) {
@@ -719,6 +728,21 @@ function renderEndBoard(rows, teams, mode = 'tdm') {
   }
 }
 
+function animateEndCounters() {
+  document.querySelectorAll('#end-stats b[data-target]').forEach((el) => {
+    const target = Number(el.dataset.target) || 0;
+    const start = performance.now();
+    const dur = 520;
+    const step = (now) => {
+      const p = Math.min(1, (now - start) / dur);
+      const ease = 1 - Math.pow(1 - p, 3);
+      el.textContent = String(Math.round(target * ease));
+      if (p < 1) requestAnimationFrame(step);
+    };
+    requestAnimationFrame(step);
+  });
+}
+
 game.onEnd = (res) => {
   const prevKills = profile.kills;
   profile.xp += res.xp;
@@ -730,30 +754,39 @@ game.onEnd = (res) => {
   if (res.won) profile.wins++;
   saveProfile();
 
+  const endEl = $('end');
+  const isDraw = /DRAW/i.test(res.title || '');
+  endEl.classList.remove('victory', 'defeat', 'draw');
+  endEl.classList.add(isDraw ? 'draw' : (res.won ? 'victory' : 'defeat'));
+
   const { level, pct } = getLevelInfo(profile.xp);
   $('end-title').textContent = res.title;
   $('end-place').textContent = res.teams
-    ? (res.won ? 'Your squad won the match!' : 'Better luck next deployment.')
+    ? (isDraw ? 'Match ended in a draw.' : (res.won ? 'Your squad claimed victory!' : 'Better luck next deployment.'))
     : `Finished ${ordinal(res.place)} of ${res.total}`;
 
   $('end-stats').innerHTML = [
-    ['Kills', res.kills],
-    ['Deaths', res.deaths],
-    ['Assists', res.assists],
-    ['Headshots', res.headshots],
-    ['Best Streak', res.bestStreak],
-  ].map(([k, v]) => `<div class="end-stat"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
+    ['💀', 'Kills', res.kills],
+    ['🎯', 'Deaths', res.deaths],
+    ['🤝', 'Assists', res.assists],
+    ['⌖', 'Headshots', res.headshots],
+    ['🔥', 'Best Streak', res.bestStreak],
+  ].map(([ico, k, v], i) => `<div class="end-stat" style="--stat-i:${i}"><em class="es-ico">${ico}</em><span>${esc(k)}</span><b data-target="${esc(v)}">0</b></div>`).join('');
 
+  const lvlBadge = $('end-lvl-badge');
+  if (lvlBadge) lvlBadge.textContent = String(level);
   $('end-level').textContent = `Level ${level}`;
   $('end-xpgain').textContent = `+${res.xp} XP`;
-  $('end-xpbar').style.width = `${pct.toFixed(1)}%`;
+  const xpFill = $('end-xpbar');
+  xpFill.style.width = '0%';
+  setTimeout(() => { xpFill.style.width = `${pct.toFixed(1)}%`; }, 180);
 
   const newlyUnlocked = CAMOS.filter((c) => prevKills < c.unlock && profile.kills >= c.unlock);
   const nextLocked = CAMOS.find((c) => profile.kills < c.unlock);
   $('end-unlock').textContent = newlyUnlocked.length
     ? `Unlocked Camo: ${newlyUnlocked.map((c) => c.name).join(', ')}!`
     : nextLocked
-      ? `Next Camo (${nextLocked.name}): ${profile.kills} / ${nextLocked.unlock} kills`
+      ? `Next Camo [${nextLocked.name}]: ${profile.kills} / ${nextLocked.unlock} kills`
       : 'All camos unlocked!';
 
   renderEndBoard(res.rows, res.teams, res.mode);
@@ -763,7 +796,9 @@ game.onEnd = (res) => {
   $('btn-again').style.display = net.role === 'client' ? 'none' : '';
   $('end-client-note').classList.toggle('hidden', net.role !== 'client');
   $('btn-menu').textContent = net.role === 'client' ? 'Back to Room' : 'Main Menu';
-  $('end').classList.remove('hidden');
+  endEl.classList.remove('hidden');
+  animateEndCounters();
+  if (res.won) sound.streak();
 };
 
 /* ============================== FRIENDS / ROOM LOBBY ============================== */
