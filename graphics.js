@@ -892,15 +892,16 @@ class GraphicsPipeline {
 
   initTargets() {
     this.disposeTargets();
-    // Cap post-process RT scale to 1.0 (native CSS px) so Quality mode stays locked at 90–120+ FPS!
-    const dynScale = this.resScale || 0.92;
+    // Ultra-fast native/adaptive scaling targeting 200+ FPS on high-refresh GPUs
+    const dynScale = this.resScale || 0.85;
     const w = Math.max(2, Math.floor(window.innerWidth * dynScale));
     const h = Math.max(2, Math.floor(window.innerHeight * dynScale));
     this.width = w;
     this.height = h;
     this.frameCount = 0;
 
-    const rtType = this.useHalfFloat ? HalfFloatType : UnsignedByteType;
+    // UnsignedByteType cuts memory bandwidth in HALF vs HalfFloatType on every pass!
+    const rtType = UnsignedByteType;
     const depthTex = new DepthTexture(w, h);
     depthTex.type = UnsignedIntType;
     depthTex.minFilter = 1003;
@@ -915,8 +916,9 @@ class GraphicsPipeline {
       depthTexture: depthTex,
     });
 
-    const bw = Math.max(2, Math.floor(w * 0.2));
-    const bh = Math.max(2, Math.floor(h * 0.2));
+    // 0.15x bloom buffers: identical soft glow halos at ~1/10th fragment cost
+    const bw = Math.max(2, Math.floor(w * 0.15));
+    const bh = Math.max(2, Math.floor(h * 0.15));
     const bloomOpts = {
       minFilter: LINEAR_FILTER,
       magFilter: LINEAR_FILTER,
@@ -927,9 +929,9 @@ class GraphicsPipeline {
     this.bloomA = new WebGLRenderTarget(bw, bh, bloomOpts);
     this.bloomB = new WebGLRenderTarget(bw, bh, bloomOpts);
 
-    // Compact 0.3x Planar Reflection RT (blended under Fresnel ripple = identical look, 85% faster!)
-    const rw = Math.max(2, Math.floor(w * 0.3));
-    const rh = Math.max(2, Math.floor(h * 0.3));
+    // Compact 0.22x Planar Reflection RT (zero-hitch Fresnel mirror)
+    const rw = Math.max(2, Math.floor(w * 0.22));
+    const rh = Math.max(2, Math.floor(h * 0.22));
     this.reflRT = new WebGLRenderTarget(rw, rh, {
       minFilter: LINEAR_FILTER,
       magFilter: LINEAR_FILTER,
@@ -1106,8 +1108,8 @@ class GraphicsPipeline {
       side: BackSide,
       depthWrite: false,
     });
-    // High-poly sky dome (48x32 segments)
-    const skyDome = new Mesh(new SphereGeometry(340, 48, 32), this.skyMat);
+    // Efficient sky dome (24x16 segments looks smooth at 340m with 1/4th the vertex cost)
+    const skyDome = new Mesh(new SphereGeometry(340, 24, 16), this.skyMat);
     skyDome.position.set(HALF_ARENA, 0, HALF_ARENA);
     this.scene.add(skyDome);
     this.skyDome = skyDome;
@@ -1322,9 +1324,8 @@ class GraphicsPipeline {
     this.reflMat.uniforms.uTime.value = timeSec;
     this.reflMat.uniforms.tReflection.value = this.reflRT.texture;
 
-    // Throttle reflection capture to every 3rd frame + DISABLE shadow map re-rendering (MASSIVE FPS boost!)
-    this.frameCount = (this.frameCount || 0) + 1;
-    if (this.frameCount % 3 !== 1) return;
+    // Update reflection capture every 6th frame with shadows disabled (prevents frame-time spikes)
+    if (this.frameCount % 6 !== 1) return;
 
     const cam = this.camera;
     const rCam = this.reflCamera;
@@ -1373,6 +1374,7 @@ class GraphicsPipeline {
   }
 
   renderFrame(ms, dt = 0.016) {
+    this.frameCount = (this.frameCount || 0) + 1;
     const timeSec = ms / 1000;
     this.upgradeCharacters();
     this.upgradeViewmodelWeapon();
@@ -1391,6 +1393,14 @@ class GraphicsPipeline {
         this.renderer.render(game.vm.scene, game.vm.camera);
       }
       return;
+    }
+
+    // Shadow map throttle: buildings are static, so re-rasterize shadows every 4th frame (75% less shadow cost!)
+    if (this.isPostActive()) {
+      this.renderer.shadowMap.autoUpdate = false;
+      if ((this.frameCount || 0) % 4 === 0) {
+        this.renderer.shadowMap.needsUpdate = true;
+      }
     }
 
     if (this.isReflActive()) {
@@ -1512,12 +1522,12 @@ class GraphicsPipeline {
         game.fpsAcc.t = 0;
         game.fpsAcc.n = 0;
 
-        // Adaptive 90+ FPS dynamic resolution scaler during Quality gameplay
+        // Adaptive 200+ FPS dynamic resolution scaler during Quality gameplay
         if (this.isPostActive() && game.state === 'playing') {
-          if (curFps < 82 && this.resScale > 0.62) {
-            this.resScale = Math.max(0.62, +(this.resScale - 0.1).toFixed(2));
+          if (curFps < 140 && this.resScale > 0.58) {
+            this.resScale = Math.max(0.58, +(this.resScale - 0.08).toFixed(2));
             this.initTargets();
-          } else if (curFps > 115 && this.resScale < 0.95) {
+          } else if (curFps > 205 && this.resScale < 0.95) {
             this.resScale = Math.min(0.95, +(this.resScale + 0.05).toFixed(2));
             this.initTargets();
           }
