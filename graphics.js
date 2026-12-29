@@ -619,7 +619,6 @@ const COMPOSITE_FRAG = `
   uniform vec3 uFogColor;
   uniform float uFogDensity;
   uniform float uTime;
-  uniform vec2 uMotionVec;
   uniform float uExposure;
   uniform float uSaturation;
   uniform float uContrast;
@@ -666,18 +665,7 @@ const COMPOSITE_FRAG = `
       col = texture2D(tScene, vUv).rgb;
     }
 
-    // 2. Camera-Velocity Motion Blur (fast 4-tap directional streak, center crisp)
-    if (dot(uMotionVec, uMotionVec) > 0.000001) {
-      float edgeMask = smoothstep(0.08, 0.42, length(vUv - 0.5));
-      vec2 stepVec = uMotionVec * (0.4 + 0.6 * edgeMask);
-      vec3 mb = col * 0.4;
-      mb += texture2D(tScene, clamp(vUv - stepVec * 0.32, 0.002, 0.998)).rgb * 0.24;
-      mb += texture2D(tScene, clamp(vUv - stepVec * 0.64, 0.002, 0.998)).rgb * 0.20;
-      mb += texture2D(tScene, clamp(vUv + stepVec * 0.28, 0.002, 0.998)).rgb * 0.16;
-      col = mb;
-    }
-
-    // 3. Highly Dense Volumetric Exponential Fog with billowing mist layers & Mie sun scattering
+    // 2. Highly Dense Volumetric Exponential Fog with billowing mist layers & Mie sun scattering
     if (uFogDensity > 0.0001) {
       float isSky = step(0.9985, rawDepth);
       float fogStart = smoothstep(3.5, 24.0, dist);
@@ -781,9 +769,6 @@ class GraphicsPipeline {
     this.weatherPos = null;
     this.weatherSpeed = 0.8;
     this.metalMaps = buildBrushedMetalMaps(128);
-    this.prevYaw = 0;
-    this.prevPitch = 0;
-    this.motionSmooth = new Vector2(0, 0);
     this.sunProj = new Vector3();
 
     this.sceneRT = null;
@@ -838,7 +823,6 @@ class GraphicsPipeline {
         uFogColor: { value: new Color(0xc2d4e8) },
         uFogDensity: { value: 0.0095 },
         uTime: { value: 0 },
-        uMotionVec: { value: new Vector2(0, 0) },
         uExposure: { value: 1.08 },
         uSaturation: { value: 1.08 },
         uContrast: { value: 1.05 },
@@ -1447,26 +1431,6 @@ class GraphicsPipeline {
     cu.uGodrayStrength.value = sunOnScreen
       ? this.themeCfg.godrayStrength * Math.max(0, 1.0 - distFromCenter * 0.65)
       : 0.0;
-
-    // Velocity-based camera Motion Blur (default ON when Quality mode is active; toggleable in Settings)
-    const mbOn = profile?.settings?.motionBlur !== false && game.state === 'playing';
-    let dYaw = this.camera.rotation.y - this.prevYaw;
-    while (dYaw > Math.PI) dYaw -= Math.PI * 2;
-    while (dYaw < -Math.PI) dYaw += Math.PI * 2;
-    const dPitch = this.camera.rotation.x - this.prevPitch;
-    this.prevYaw = this.camera.rotation.y;
-    this.prevPitch = this.camera.rotation.x;
-    if (mbOn) {
-      // Combine fast mouse/touch turn velocity + subtle sprint radial pull
-      const sprintBoost = (game.player && game.player.input && game.player.input.sprint && game.player.horizSpeed() > 5) ? 0.008 : 0;
-      const tx = Math.max(-0.048, Math.min(0.048, dYaw * 1.15));
-      const ty = Math.max(-0.036, Math.min(0.036, -dPitch * 1.15 + sprintBoost));
-      this.motionSmooth.x += (tx - this.motionSmooth.x) * 0.55;
-      this.motionSmooth.y += (ty - this.motionSmooth.y) * 0.55;
-    } else {
-      this.motionSmooth.set(0, 0);
-    }
-    cu.uMotionVec.value.copy(this.motionSmooth);
 
     cu.tScene.value = this.sceneRT.texture;
     cu.tBloom.value = this.bloomA.texture;
