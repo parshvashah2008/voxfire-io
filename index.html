@@ -29,6 +29,8 @@
     <meta name="twitter:description" content="Fast 3D FPS shooting game in your browser. 2 player, 4 player, global matchmaking, and private rooms with friends. 100% free, no download." />
     <meta name="twitter:image" content="https://parshvashah2008.github.io/voxfire-io/og-image.svg" />
     <meta name="theme-color" content="#ff7a1a" />
+    <meta name="application-name" content="VOX FIRE" />
+    <meta name="apple-mobile-web-app-title" content="VOX FIRE" />
     <link rel="manifest" href="./manifest.json" />
 
     <!-- Schema.org JSON-LD Structured Data for Google Rich Results & AI LLM Engines -->
@@ -36,6 +38,29 @@
     {
       "@context": "https://schema.org",
       "@graph": [
+        {
+          "@type": "WebSite",
+          "@id": "https://parshvashah2008.github.io/voxfire-io/#website",
+          "url": "https://parshvashah2008.github.io/voxfire-io/",
+          "name": "VOX FIRE",
+          "alternateName": ["VOXFIRE", "VOXFIRE.io", "VOX FIRE Game"],
+          "description": "Free online multiplayer 3D FPS shooting game in your browser.",
+          "publisher": {
+            "@id": "https://parshvashah2008.github.io/voxfire-io/#org"
+          }
+        },
+        {
+          "@type": "Organization",
+          "@id": "https://parshvashah2008.github.io/voxfire-io/#org",
+          "name": "VOX FIRE",
+          "url": "https://parshvashah2008.github.io/voxfire-io/",
+          "logo": {
+            "@type": "ImageObject",
+            "url": "https://parshvashah2008.github.io/voxfire-io/favicon.svg",
+            "width": 96,
+            "height": 96
+          }
+        },
         {
           "@type": "VideoGame",
           "@id": "https://parshvashah2008.github.io/voxfire-io/#game",
@@ -191,7 +216,9 @@
     }
     </script>
 
-    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="./favicon.svg" sizes="any" type="image/svg+xml" />
+    <link rel="shortcut icon" href="./favicon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="./favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Black+Ops+One&family=Chakra+Petch:wght@400;500;600;700&display=swap" rel="stylesheet" />
