@@ -613,6 +613,7 @@ const COMPOSITE_FRAG = `
   uniform float uDofFocus;
   uniform float uDofRange;
   uniform float uDofMaxBlur;
+  uniform vec2 uMotionBlur;
   uniform vec2 uSunPos;
   uniform float uGodrayStrength;
   uniform vec3 uSunColor;
@@ -663,6 +664,16 @@ const COMPOSITE_FRAG = `
       col += texture2D(tScene, vUv - vec2(0.0, r.y)).rgb * 0.16;
     } else {
       col = texture2D(tScene, vUv).rgb;
+    }
+
+    // 1b. Slight directional camera motion blur (only activates on quick turns, stays crisp at center)
+    if (dot(uMotionBlur, uMotionBlur) > 0.00000016) {
+      vec3 mb = col * 0.40;
+      mb += texture2D(tScene, clamp(vUv + uMotionBlur * 0.35, 0.002, 0.998)).rgb * 0.20;
+      mb += texture2D(tScene, clamp(vUv - uMotionBlur * 0.35, 0.002, 0.998)).rgb * 0.20;
+      mb += texture2D(tScene, clamp(vUv + uMotionBlur * 0.70, 0.002, 0.998)).rgb * 0.10;
+      mb += texture2D(tScene, clamp(vUv - uMotionBlur * 0.70, 0.002, 0.998)).rgb * 0.10;
+      col = mb;
     }
 
     // 2. Highly Dense Volumetric Exponential Fog with billowing mist layers & Mie sun scattering
@@ -773,6 +784,9 @@ class GraphicsPipeline {
     this.weatherSpeed = 0.8;
     this.metalMaps = buildBrushedMetalMaps(128);
     this.sunProj = new Vector3();
+    this.prevYaw = null;
+    this.prevPitch = null;
+    this.motionBlurVec = new Vector2(0, 0);
 
     this.sceneRT = null;
     this.bloomA = null;
@@ -820,6 +834,7 @@ class GraphicsPipeline {
         uDofFocus: { value: 40 },
         uDofRange: { value: 30 },
         uDofMaxBlur: { value: 0.0 },
+        uMotionBlur: { value: new Vector2(0, 0) },
         uSunPos: { value: new Vector2(0.5, 0.5) },
         uGodrayStrength: { value: 0.0 },
         uSunColor: { value: new Color(0xfff0d4) },
@@ -1455,6 +1470,35 @@ class GraphicsPipeline {
     // Pull volumetric fog back when zoomed in / scoping so long-range shots stay clear
     const adsFogScale = game.adsT > 0.25 ? (1.0 - game.adsT * 0.6) : 1.0;
     cu.uFogDensity.value = this.themeCfg.fogDensity * adsFogScale;
+
+    // Slight directional camera motion blur (smoothly tracks fast mouse/touch turns, dampened while ADS)
+    const pl = game.player;
+    if (game.state === 'playing' && pl && pl.alive) {
+      if (this.prevYaw === null || this.prevPitch === null) {
+        this.prevYaw = pl.yaw;
+        this.prevPitch = pl.pitch;
+      }
+      let dyaw = pl.yaw - this.prevYaw;
+      if (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      if (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      const dpitch = pl.pitch - this.prevPitch;
+      this.prevYaw = pl.yaw;
+      this.prevPitch = pl.pitch;
+
+      const invDt = 1 / Math.max(dt, 0.004);
+      const damp = game.adsT > 0.35 ? 0.3 : 1.0;
+      const maxBlur = 0.0085;
+      const tx = Math.max(-maxBlur, Math.min(maxBlur, dyaw * invDt * 0.0011 * damp));
+      const ty = Math.max(-maxBlur, Math.min(maxBlur, -dpitch * invDt * 0.0011 * damp));
+      const k = 1 - Math.exp(-16 * dt);
+      this.motionBlurVec.x += (tx - this.motionBlurVec.x) * k;
+      this.motionBlurVec.y += (ty - this.motionBlurVec.y) * k;
+    } else {
+      this.prevYaw = null;
+      this.prevPitch = null;
+      this.motionBlurVec.set(0, 0);
+    }
+    cu.uMotionBlur.value.copy(this.motionBlurVec);
 
     if (game.state === 'menu' || game.state === 'ended') {
       cu.uDofFocus.value = 42.0;
