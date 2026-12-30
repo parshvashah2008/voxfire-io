@@ -782,7 +782,7 @@ class GraphicsPipeline {
     this.weather = null;
     this.weatherPos = null;
     this.weatherSpeed = 0.8;
-    this.metalMaps = buildBrushedMetalMaps(128);
+    this.metalMaps = buildBrushedMetalMaps(512);
     this.sunProj = new Vector3();
     this.prevYaw = null;
     this.prevPitch = null;
@@ -908,15 +908,17 @@ class GraphicsPipeline {
 
   initTargets() {
     this.disposeTargets();
-    // Ultra-fast native/adaptive scaling targeting 200+ FPS on high-refresh GPUs
-    const dynScale = this.resScale || 0.85;
-    const w = Math.max(2, Math.floor(window.innerWidth * dynScale));
-    const h = Math.max(2, Math.floor(window.innerHeight * dynScale));
+    // 4K-ready crisp native resolution scaling (uses device pixel ratio up to 2x on desktop / 1.5x on mobile)
+    const isMob = Boolean(game.isMobileDevice || game.touchActive);
+    const dpr = Math.min(window.devicePixelRatio || 1, isMob ? 1.5 : 2.0);
+    const dynScale = this.resScale || 1.0;
+    const w = Math.max(2, Math.floor(window.innerWidth * dpr * dynScale));
+    const h = Math.max(2, Math.floor(window.innerHeight * dpr * dynScale));
     this.width = w;
     this.height = h;
     this.frameCount = 0;
 
-    // UnsignedByteType cuts memory bandwidth in HALF vs HalfFloatType on every pass!
+    // UnsignedByteType keeps high-res bandwidth efficient across every pass
     const rtType = UnsignedByteType;
     const depthTex = new DepthTexture(w, h);
     depthTex.type = UnsignedIntType;
@@ -932,9 +934,9 @@ class GraphicsPipeline {
       depthTexture: depthTex,
     });
 
-    // 0.15x bloom buffers: identical soft glow halos at ~1/10th fragment cost
-    const bw = Math.max(2, Math.floor(w * 0.15));
-    const bh = Math.max(2, Math.floor(h * 0.15));
+    // 0.25x bloom buffers for smooth high-res glow halos
+    const bw = Math.max(2, Math.floor(w * 0.25));
+    const bh = Math.max(2, Math.floor(h * 0.25));
     const bloomOpts = {
       minFilter: LINEAR_FILTER,
       magFilter: LINEAR_FILTER,
@@ -1079,10 +1081,10 @@ class GraphicsPipeline {
     this.themeCfg = tCfg;
 
     const isMob = Boolean(game.isMobileDevice || game.touchActive);
-    const texSize = isMob ? 128 : 256;
+    const texSize = isMob ? 512 : 1024;
     const shadowsOn = this.isPostActive();
 
-    // 1. Single Tight Player-Following Soft Shadow Map (1024px PCFSoft — crisp shadows, 5x faster than 2 cascades!)
+    // 1. Crisp Player-Following Soft Shadow Map (2048px desktop / 1024px mobile PCFSoft)
     this.renderer.shadowMap.enabled = shadowsOn;
     this.renderer.shadowMap.type = PCFSoftShadowMap;
     this.renderer.toneMapping = ACES_TONE_MAPPING;
@@ -1090,7 +1092,7 @@ class GraphicsPipeline {
 
     if (game.sun) {
       game.sun.castShadow = shadowsOn;
-      game.sun.shadow.mapSize.set(isMob ? 512 : 1024, isMob ? 512 : 1024);
+      game.sun.shadow.mapSize.set(isMob ? 1024 : 2048, isMob ? 1024 : 2048);
       if (game.sun.shadow.map) { game.sun.shadow.map.dispose(); game.sun.shadow.map = null; }
       const sc = game.sun.shadow.camera;
       sc.left = sc.bottom = -28;
@@ -1153,6 +1155,14 @@ class GraphicsPipeline {
     floorSet.normalMap.repeat.set(40, 40);
     floorSet.roughnessMap.repeat.set(40, 40);
     floorSet.aoMap.repeat.set(40, 40);
+    const maxAniso = (this.renderer.capabilities && this.renderer.capabilities.getMaxAnisotropy)
+      ? Math.min(8, this.renderer.capabilities.getMaxAnisotropy())
+      : 4;
+    for (const s of [wallSet, floorSet]) {
+      for (const tex of [s.map, s.normalMap, s.roughnessMap, s.aoMap]) {
+        if (tex) tex.anisotropy = maxAniso;
+      }
+    }
     this.activePBRSets.push(wallSet, floorSet);
 
     game.map.group.traverse((obj) => {
@@ -1543,21 +1553,23 @@ class GraphicsPipeline {
     game.applySettings = () => {
       origApply();
       if (this.isPostActive()) {
-        // Keep final composite + viewmodel crisp at native CSS resolution (eliminates 2x-4x HiDPI slowdown)
-        this.renderer.setPixelRatio(1);
+        // 4K-ready crisp native DPR (capped at 2.0 desktop / 1.5 mobile)
+        const isMob = Boolean(game.isMobileDevice || game.touchActive);
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 1.5 : 2.0));
         this.renderer.setSize(window.innerWidth, window.innerHeight, false);
       }
       this.initTargets();
       this.upgradeCurrentMap();
     };
 
-    // Initial DPR clamp for immediate 90+ FPS in Quality mode
+    // Initial 4K-ready DPR in Quality mode
     if (this.isPostActive()) {
-      this.renderer.setPixelRatio(1);
+      const isMob = Boolean(game.isMobileDevice || game.touchActive);
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, isMob ? 1.5 : 2.0));
       this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     }
 
-    this.resScale = 0.9;
+    this.resScale = 1.0;
     game.frame = (ms) => {
       const t = typeof ms === 'number' ? ms : performance.now();
       const dt = Math.max(1e-4, Math.min(0.05, (t - game.lastFrame) / 1000));
@@ -1570,13 +1582,13 @@ class GraphicsPipeline {
         game.fpsAcc.t = 0;
         game.fpsAcc.n = 0;
 
-        // Adaptive 200+ FPS dynamic resolution scaler during Quality gameplay
+        // Gentle safeguard: keep native crisp resolution unless GPU genuinely struggles (< 50 FPS)
         if (this.isPostActive() && game.state === 'playing') {
-          if (curFps < 140 && this.resScale > 0.58) {
-            this.resScale = Math.max(0.58, +(this.resScale - 0.08).toFixed(2));
+          if (curFps < 50 && this.resScale > 0.75) {
+            this.resScale = Math.max(0.75, +(this.resScale - 0.05).toFixed(2));
             this.initTargets();
-          } else if (curFps > 205 && this.resScale < 0.95) {
-            this.resScale = Math.min(0.95, +(this.resScale + 0.05).toFixed(2));
+          } else if (curFps > 58 && this.resScale < 1.0) {
+            this.resScale = Math.min(1.0, +(this.resScale + 0.05).toFixed(2));
             this.initTargets();
           }
         }
