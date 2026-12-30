@@ -74,7 +74,7 @@ const THEME_GFX = {
     sunColor: 0xfff0d4,
     sunDir: new Vector3(-0.38, 0.42, -0.82).normalize(),
     cloudDensity: 0.48,
-    godrayStrength: 0.24,
+    godrayStrength: 0.58,
     reflStrength: 0.26,
     reflDistort: 0.0036,
     floorRoughness: 0.34,
@@ -102,7 +102,7 @@ const THEME_GFX = {
     sunColor: 0xffd999,
     sunDir: new Vector3(0.45, 0.4, -0.8).normalize(),
     cloudDensity: 0.34,
-    godrayStrength: 0.32,
+    godrayStrength: 0.72,
     reflStrength: 0.12,
     reflDistort: 0.0055,
     floorRoughness: 0.76,
@@ -130,7 +130,7 @@ const THEME_GFX = {
     sunColor: 0x9ce0ff,
     sunDir: new Vector3(-0.4, 0.48, -0.78).normalize(),
     cloudDensity: 0.56,
-    godrayStrength: 0.28,
+    godrayStrength: 0.48,
     reflStrength: 0.62,
     reflDistort: 0.0028,
     floorRoughness: 0.16,
@@ -158,7 +158,7 @@ const THEME_GFX = {
     sunColor: 0xe8f6ff,
     sunDir: new Vector3(-0.32, 0.36, -0.88).normalize(),
     cloudDensity: 0.52,
-    godrayStrength: 0.28,
+    godrayStrength: 0.60,
     reflStrength: 0.42,
     reflDistort: 0.003,
     floorRoughness: 0.18,
@@ -678,17 +678,20 @@ const COMPOSITE_FRAG = `
       col = mix(col, scatteredFog, fogAmt);
     }
 
-    // 4. Godrays (fast 6-tap radial volumetric light shafts from real sun)
+    // 3. Godrays (crisp 8-tap radial volumetric sun shafts with exponential decay)
     if (uGodrayStrength > 0.005) {
-      vec2 delta = (vUv - uSunPos) * (0.42 / 6.0);
+      vec2 delta = (vUv - uSunPos) * (0.56 / 8.0);
       vec2 gUv = vUv;
       float rayAcc = 0.0;
-      for (int i = 0; i < 6; i++) {
+      float rayWeight = 1.0;
+      for (int i = 0; i < 8; i++) {
         gUv -= delta;
         vec2 sc = clamp(gUv, 0.002, 0.998);
-        rayAcc += smoothstep(0.985, 0.999, texture2D(tDepth, sc).r) * (1.0 - float(i) * 0.12);
+        float skySample = smoothstep(0.985, 0.999, texture2D(tDepth, sc).r);
+        rayAcc += skySample * rayWeight;
+        rayWeight *= 0.86;
       }
-      col += uSunColor * (rayAcc * 0.14) * uGodrayStrength;
+      col += uSunColor * (rayAcc * 0.16) * uGodrayStrength;
     }
 
     // 4. Emissive Bloom
@@ -1143,7 +1146,7 @@ class GraphicsPipeline {
         const pbrWall = new MeshStandardMaterial({
           map: wallSet.map,
           normalMap: wallSet.normalMap,
-          normalScale: new Vector2(0.42, 0.42),
+          normalScale: new Vector2(1.1, 1.1),
           roughnessMap: wallSet.roughnessMap,
           roughness: theme.night ? 0.65 : 0.88,
           metalness: theme.night ? 0.14 : 0.04,
@@ -1175,7 +1178,7 @@ class GraphicsPipeline {
           const pbrFloor = new MeshStandardMaterial({
             map: floorSet.map,
             normalMap: floorSet.normalMap,
-            normalScale: new Vector2(0.22, 0.22),
+            normalScale: new Vector2(0.55, 0.55),
             roughness: 0.96,
             metalness: 0.0,
             aoMap: floorSet.aoMap,
@@ -1440,7 +1443,7 @@ class GraphicsPipeline {
     cu.uSunPos.value.set(this.sunProj.x * 0.5 + 0.5, this.sunProj.y * 0.5 + 0.5);
     const distFromCenter = Math.hypot(this.sunProj.x, this.sunProj.y);
     cu.uGodrayStrength.value = sunOnScreen
-      ? this.themeCfg.godrayStrength * Math.max(0, 1.0 - distFromCenter * 0.65)
+      ? this.themeCfg.godrayStrength * Math.max(0, 1.0 - distFromCenter * 0.45)
       : 0.0;
 
     cu.tScene.value = this.sceneRT.texture;
