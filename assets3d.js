@@ -422,61 +422,66 @@ function buildSculptedWeaponModel(def, camo, scale = 1) {
     root.add(pad);
   }
 
-  // 8. Precision Optical Scope / Open Reflex Red-Dot Sight (properly aligned for ADS!)
-  if (m.scope) {
-    const mount = new Mesh(new BoxGeometry(bw * 0.24, 0.014, bl * 0.16), steelMat);
+  // 8. Precision Circular Optical Scope / Open Reflex Red-Dot Sight (properly aligned for ADS on ALL guns!)
+  if (!m.blade && !m.tube) {
+    const isSniper = Boolean(def.scope);
+    const mount = new Mesh(new BoxGeometry(bw * 0.24, 0.014, isSniper ? bl * 0.16 : 0.055), steelMat);
     mount.position.set(0, bh * 0.448, -bl * 0.04);
     root.add(mount);
-    const scR = def.scope ? 0.024 : 0.026;
-    const scL = def.scope ? bl * 0.34 : 0.042;
+
+    const scR = isSniper ? 0.024 : 0.028;
+    const scL = isSniper ? bl * 0.34 : 0.046;
     const scY = bh * 0.462 + scR;
     const opticSteel = new MeshStandardMaterial({
-      color: 0x22252a,
+      color: 0x1e2126,
       roughness: 0.32,
       metalness: 0.82,
       side: 2,
     });
-    const tube = new Mesh(new CylinderGeometry(scR, scR, scL, 24, 1, true), opticSteel);
+
+    // Hollow circular optic housing tube
+    const tube = new Mesh(new CylinderGeometry(scR, scR, scL, 32, 1, true), opticSteel);
     tube.rotation.x = Math.PI / 2;
     tube.position.set(0, scY, -bl * 0.04);
     root.add(tube);
+
+    // Smooth front & rear circular bezel rings
     for (const dz of [-scL * 0.5, scL * 0.5]) {
-      const ring = new Mesh(new TorusGeometry(scR, 0.0028, 10, 24), opticSteel);
+      const ring = new Mesh(new TorusGeometry(scR, 0.0028, 12, 32), opticSteel);
       ring.position.set(0, scY, -bl * 0.04 + dz);
       root.add(ring);
     }
-    const lens = new Mesh(new CircleGeometry(scR - 0.0018, 24), new MeshBasicMaterial({
+
+    // Subtle anti-glare tinted circular glass lens
+    const lens = new Mesh(new CircleGeometry(scR - 0.0018, 32), new MeshBasicMaterial({
       color: 0x66ddff,
       transparent: true,
-      opacity: def.scope ? 0.12 : 0.08,
+      opacity: isSniper ? 0.12 : 0.08,
       depthWrite: false,
       side: 2,
     }));
     lens.position.set(0, scY, -bl * 0.04);
     root.add(lens);
-    if (!def.scope) {
-      // Crisp floating glowing red-dot reticle centered straight in the optic!
-      const dot = new Mesh(new SphereGeometry(0.0018, 10, 10), new MeshBasicMaterial({
+
+    if (!isSniper) {
+      // Subtle glowing inner circular reticle ring + crisp center dot
+      const retRing = new Mesh(new TorusGeometry(scR * 0.34, 0.00055, 8, 28), new MeshBasicMaterial({
         color: 0xff2838,
+        transparent: true,
+        opacity: 0.72,
         depthTest: false,
       }));
-      dot.position.set(0, scY, -bl * 0.04 + 0.002);
-      dot.renderOrder = 99;
+      retRing.position.set(0, scY, -bl * 0.04 + 0.002);
+      retRing.renderOrder = 99;
+      root.add(retRing);
+
+      const dot = new Mesh(new SphereGeometry(0.0016, 10, 10), new MeshBasicMaterial({
+        color: 0xff3b4a,
+        depthTest: false,
+      }));
+      dot.position.set(0, scY, -bl * 0.04 + 0.003);
+      dot.renderOrder = 100;
       root.add(dot);
-    }
-  } else if (!m.blade && !m.tube) {
-    // Low-profile crisp open iron sights on guns without scopes (Hammer LMG, AK, etc.)
-    const frontZ = -bl * 0.4;
-    const frontPost = new Mesh(new BoxGeometry(0.005, 0.022, 0.006), steelMat);
-    frontPost.position.set(0, bh * 0.452, frontZ);
-    root.add(frontPost);
-    const tipDot = new Mesh(new SphereGeometry(0.0018, 8, 8), new MeshBasicMaterial({ color: 0x7dff6a }));
-    tipDot.position.set(0, bh * 0.464, frontZ);
-    root.add(tipDot);
-    for (const sx of [-1, 1]) {
-      const ear = new Mesh(new BoxGeometry(0.004, 0.018, 0.012), steelMat);
-      ear.position.set(sx * 0.012, bh * 0.45, bl * 0.3);
-      root.add(ear);
     }
   }
 
@@ -533,15 +538,13 @@ function installSculptedWeapons() {
       game.vm.holder.add(grp);
     };
 
-    // Align ADS camera height directly through every weapon's red-dot / iron sights!
+    // Align ADS camera height directly through every weapon's circular optic center!
     const origVmUpdate = game.vm.update.bind(game.vm);
     game.vm.update = (dt, state) => {
       origVmUpdate(dt, state);
-      if (game.vm.gun && game.vm.def && !game.vm.def.scope && state.ads > 0.01) {
+      if (game.vm.gun && game.vm.def && !game.vm.def.scope && !game.vm.def.model.blade && !game.vm.def.model.tube && state.ads > 0.01) {
         const [, bh] = game.vm.def.model.body;
-        const targetAdsY = game.vm.def.model.scope
-          ? -(bh * 0.462 + 0.026)
-          : -(bh * 0.464);
+        const targetAdsY = -(bh * 0.462 + 0.028);
         const hipY = -0.2;
         const blendedY = hipY + (targetAdsY - hipY) * state.ads;
         game.vm.gun.group.position.y = blendedY;
